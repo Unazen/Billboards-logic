@@ -37,6 +37,12 @@ public sealed class BillboardApiClient(HttpClient http, ApiSession session)
         return account;
     }
 
+    public async Task<AccountDto?> RefreshAccountAsync(CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(session.AccessToken)) return null;
+        return await RestoreSessionAsync(session.AccessToken, cancellationToken);
+    }
+
     public async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken = default)
     {
         using var response = await SendAsync(HttpMethod.Get, path, null, cancellationToken);
@@ -172,6 +178,18 @@ public sealed class BillboardApiClient(HttpClient http, ApiSession session)
             var message = root.TryGetProperty("message", out var messageValue)
                 ? messageValue.GetString() ?? "Запрос к API завершился ошибкой."
                 : "Запрос к API завершился ошибкой.";
+
+            if (code == "INSUFFICIENT_FUNDS"
+                && root.TryGetProperty("details", out var details)
+                && details.ValueKind == JsonValueKind.Object
+                && details.TryGetProperty("required", out var reqEl)
+                && details.TryGetProperty("available", out var availEl)
+                && reqEl.TryGetDecimal(out var required)
+                && availEl.TryGetDecimal(out var available))
+            {
+                message = $"Недостаточно средств на балансе: требуется ${required:N2}, доступно ${available:N2} (не хватает ${Math.Max(0m, required - available):N2}).";
+            }
+
             return (code, message);
         }
         catch (JsonException)

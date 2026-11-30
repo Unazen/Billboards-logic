@@ -6,18 +6,45 @@
 
 <div class="management-page">
     <div class="page-heading">
-        <div><h1>Мои расписания</h1><p>Управление рекламными размещениями на ваших устройствах</p></div>
-        <a href="/schedules/create" class="primary-button">+ Создать расписание</a>
+        <div>
+            <h1>Мои расписания</h1>
+            <p>Управление, оплата и публикация рекламных размещений на билбордах</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            @if (Wallet is not null)
+            {
+                <a href="/wallet" class="client-count" style="text-decoration:none;">
+                    Баланс: <strong>@Wallet.Balance.ToString("N2", RussianCulture) $</strong> · Резерв: @Wallet.ReservedBalance.ToString("N2", RussianCulture) $
+                </a>
+            }
+            <a href="/schedules/create" class="primary-button">+ Создать расписание</a>
+        </div>
     </div>
 
+    @if (!string.IsNullOrWhiteSpace(SuccessMessage))
+    {
+        <div class="billing-message success" role="status">@SuccessMessage</div>
+    }
     @if (!string.IsNullOrWhiteSpace(ErrorMessage))
     {
-        <div class="error-message" role="alert">@ErrorMessage</div>
+        <div class="billing-message" role="alert" style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+            <span>@ErrorMessage</span>
+            @if (InsufficientFundsPlacement is not null && Quotes.TryGetValue(InsufficientFundsPlacement.Id, out var q) && Wallet is not null)
+            {
+                var shortfall = Math.Ceiling(Math.Max(0.01m, q.TotalAmount - Wallet.Balance) * 100m) / 100m;
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="primary-button" @onclick="() => QuickTopUpAndPayAsync(InsufficientFundsPlacement, shortfall)" disabled="@IsBusy">
+                        Пополнить на @shortfall.ToString("N2", RussianCulture) $ и оплатить
+                    </button>
+                    <a href="/wallet" class="action-button">Открыть кошелёк →</a>
+                </div>
+            }
+        </div>
     }
 
     <div class="schedule-stats">
         <div class="stat-card"><span>Всего размещений</span><strong>@Placements.Count</strong></div>
-        <div class="stat-card"><span>Активных</span><strong>@Placements.Count(item => IsRunning(item.Status))</strong></div>
+        <div class="stat-card"><span>Активных / в эфире</span><strong>@Placements.Count(item => IsRunning(item.Status))</strong></div>
         <div class="stat-card"><span>Черновики / ожидают оплаты</span><strong>@Placements.Count(item => IsDraft(item.Status))</strong></div>
     </div>
 
@@ -29,43 +56,95 @@
         }
         else if (Placements.Count == 0)
         {
-            <div class="empty-state">Размещений пока нет.</div>
+            <div class="empty-state">
+                Размещений пока нет. <a href="/schedules/create" class="client-table-link">Создать первое расписание →</a>
+            </div>
         }
         else
         {
             <div class="table-wrapper">
                 <table class="schedule-table">
                     <thead>
-                        <tr><th>Видеоролик</th><th>Устройство</th><th>Период</th><th>Показов/час</th><th>Показы</th><th>Статус</th><th>Действия</th></tr>
+                        <tr>
+                            <th>Видеоролик</th>
+                            <th>Устройство</th>
+                            <th>Период</th>
+                            <th>Показов/час</th>
+                            <th>Показы</th>
+                            <th>Стоимость / Резерв</th>
+                            <th>Статус</th>
+                            <th>Действия</th>
+                        </tr>
                     </thead>
                     <tbody>
                         @foreach (var placement in Placements)
                         {
+                            var isDraft = IsDraft(placement.Status);
+                            var isRunning = IsRunning(placement.Status);
+                            var isPaused = placement.Status.Equals("Paused", StringComparison.OrdinalIgnoreCase);
+                            var isBudgetExhausted = isPaused && string.Equals(placement.PauseReason, "BudgetExhausted", StringComparison.OrdinalIgnoreCase);
+                            var isDeletable = IsDeletable(placement.Status);
+                            Quotes.TryGetValue(placement.Id, out var quote);
+
                             <tr @key="placement.Id">
                                 <td><strong>@placement.VideoFileName</strong></td>
                                 <td>@placement.BillboardName</td>
-                                <td>@placement.StartAt.ToLocalTime().ToString("dd.MM.yyyy") — @placement.EndAt.ToLocalTime().Date.AddDays(-1).ToString("dd.MM.yyyy")<small>@placement.StartTimeOfDay — @placement.EndTimeOfDay</small></td>
+                                <td>
+                                    @placement.StartAt.ToLocalTime().ToString("dd.MM.yyyy") — @placement.EndAt.ToLocalTime().Date.AddDays(-1).ToString("dd.MM.yyyy")
+                                    <small style="display:block; color:#778196;">@placement.StartTimeOfDay.ToString("HH:mm") — @placement.EndTimeOfDay.ToString("HH:mm")</small>
+                                </td>
                                 <td>@placement.MinimumPlaysPerHour</td>
                                 <td>@placement.Plays</td>
-                                <td><span class="status @(IsRunning(placement.Status) ? "active" : "paused")">@placement.Status</span></td>
+                                <td>
+                                    @if (isDraft && quote is not null)
+                                    {
+                                        <strong>@quote.TotalAmount.ToString("N2", RussianCulture) $</strong>
+                                        <small style="display:block; color:#778196;">К оплате (@quote.ExpectedPlays пок.)</small>
+                                    }
+                                    else
+                                    {
+                                        <strong>@placement.ReservedAmount.ToString("N2", RussianCulture) $</strong>
+                                        <small style="display:block; color:#778196;">Списано: @placement.ChargedAmount.ToString("N2", RussianCulture) $</small>
+                                    }
+                                </td>
+                                <td>
+                                    <span class="status @(isRunning ? "active" : "paused")">@StatusLabel(placement.Status)</span>
+                                    @if (isBudgetExhausted)
+                                    {
+                                        <small style="display:block; color:#dc2626; margin-top:4px;">Исчерпан бюджет</small>
+                                    }
+                                </td>
                                 <td>
                                     <div class="actions">
-                                        <a href="@($"/schedules/edit/{placement.Id}")" class="action-button edit">Изменить</a>
-                                        @if (IsDraft(placement.Status))
+                                        @if (isDraft)
                                         {
-                                            <button class="action-button" @onclick="() => PublishAsync(placement)" disabled="@IsBusy">Опубликовать</button>
+                                            <button type="button" class="primary-button" @onclick="() => PublishAsync(placement)" disabled="@IsBusy">
+                                                @(quote is not null && quote.TotalAmount > 0
+                                                    ? $"Оплатить ({quote.TotalAmount.ToString("N2", RussianCulture)} $)"
+                                                    : "Опубликовать")
+                                            </button>
+                                            <a href="@($"/schedules/edit/{placement.Id}")" class="action-button edit">Изменить</a>
                                         }
-                                        else if (IsRunning(placement.Status))
+                                        else if (isRunning)
                                         {
-                                            <button class="action-button" @onclick="() => PauseAsync(placement)" disabled="@IsBusy">Пауза</button>
+                                            <button type="button" class="action-button" @onclick="() => PauseAsync(placement)" disabled="@IsBusy">Пауза</button>
                                         }
-                                        else if (placement.Status.Equals("Paused", StringComparison.OrdinalIgnoreCase))
+                                        else if (isBudgetExhausted)
                                         {
-                                            <button class="action-button" @onclick="() => ResumeAsync(placement)" disabled="@IsBusy">Возобновить</button>
+                                            <button type="button" class="primary-button" @onclick="() => OpenBudgetModal(placement)" disabled="@IsBusy">Пополнить бюджет</button>
                                         }
-                                        @if (!placement.Status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+                                        else if (isPaused)
                                         {
-                                            <button class="action-button danger" @onclick="() => CancelAsync(placement)" disabled="@IsBusy">Отменить</button>
+                                            <button type="button" class="action-button" @onclick="() => ResumeAsync(placement)" disabled="@IsBusy">Возобновить</button>
+                                        }
+
+                                        @if (isRunning || isPaused)
+                                        {
+                                            <button type="button" class="action-button danger" @onclick="() => CancelAsync(placement)" disabled="@IsBusy">Отменить</button>
+                                        }
+                                        @if (isDeletable)
+                                        {
+                                            <button type="button" class="delete-button" @onclick="() => DeleteAsync(placement)" disabled="@IsBusy">Удалить</button>
                                         }
                                     </div>
                                 </td>
@@ -78,9 +157,46 @@
     </section>
 </div>
 
+@if (BudgetModalPlacement is not null)
+{
+    <div class="app-modal-backdrop" @onclick="CloseBudgetModal">
+        <div class="app-modal narrow" @onclick:stopPropagation>
+            <div class="app-modal-header">
+                <div>
+                    <h2>Пополнить бюджет размещения</h2>
+                    <p>@BudgetModalPlacement.VideoFileName · @BudgetModalPlacement.BillboardName</p>
+                </div>
+                <button type="button" class="app-modal-close" @onclick="CloseBudgetModal">✕</button>
+            </div>
+            <div class="app-modal-body">
+                <div class="modal-field">
+                    <label for="add-budget-amount">Сумма дополнительного резерва ($ USD)</label>
+                    <input id="add-budget-amount" type="number" min="0.01" max="100000" step="0.01" @bind="BudgetTopUpAmount" />
+                    <p class="field-hint">
+                        Средства будут переведены с вашего доступного баланса (@((Wallet?.Balance ?? 0m).ToString("N2", RussianCulture)) $) в резерв этого размещения, и показы автоматически возобновятся.
+                    </p>
+                </div>
+            </div>
+            <div class="app-modal-footer">
+                <button type="button" class="action-button" @onclick="CloseBudgetModal" disabled="@IsBusy">Отмена</button>
+                <button type="button" class="primary-button" @onclick="ConfirmAddBudgetAsync" disabled="@IsBusy">Пополнить и возобновить</button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
+    private static readonly System.Globalization.CultureInfo RussianCulture =
+        System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+
     private IReadOnlyList<Billboard.Application.Contracts.PlacementDto> Placements { get; set; } = [];
+    private Dictionary<Guid, Billboard.Application.Contracts.QuoteDto> Quotes { get; } = [];
+    private Billboard.Application.Contracts.WalletDto? Wallet { get; set; }
+    private Billboard.Application.Contracts.PlacementDto? InsufficientFundsPlacement { get; set; }
+    private Billboard.Application.Contracts.PlacementDto? BudgetModalPlacement { get; set; }
+    private decimal BudgetTopUpAmount { get; set; } = 10m;
     private string? ErrorMessage { get; set; }
+    private string? SuccessMessage { get; set; }
     private bool IsLoading { get; set; } = true;
     private bool IsBusy { get; set; }
 
@@ -88,35 +204,126 @@
 
     private async Task PublishAsync(Billboard.Application.Contracts.PlacementDto placement)
     {
-        await RunActionAsync(async () =>
+        IsBusy = true;
+        ErrorMessage = null;
+        SuccessMessage = null;
+        InsufficientFundsPlacement = null;
+        try
         {
-            await Api.PostAsync<Billboard.Application.Contracts.PublishPlacementResultDto>(
+            var result = await Api.PostAsync<Billboard.Application.Contracts.PublishPlacementResultDto>(
                 $"api/v1/placements/{placement.Id}/publish?billboardCount=1",
                 new { });
+            SuccessMessage = result.ReservedAmount > 0
+                ? $"Размещение «{placement.VideoFileName}» оплачено ({result.ReservedAmount.ToString("N2", RussianCulture)} $) и опубликовано!"
+                : $"Размещение «{placement.VideoFileName}» опубликовано!";
+            await LoadAsync();
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+            if (exception.Code == "INSUFFICIENT_FUNDS")
+                InsufficientFundsPlacement = placement;
+            await LoadAsync(clearError: false);
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task QuickTopUpAndPayAsync(Billboard.Application.Contracts.PlacementDto placement, decimal shortfall)
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+        SuccessMessage = null;
+        try
+        {
+            var amount = Math.Min(100_000m, Math.Ceiling(shortfall));
+            await Api.PostAsync<Billboard.Application.Contracts.WalletTransactionDto>(
+                "api/v1/billing/top-ups",
+                new Billboard.Application.Contracts.TopUpRequest(amount, Guid.NewGuid().ToString("N")));
+
+            var result = await Api.PostAsync<Billboard.Application.Contracts.PublishPlacementResultDto>(
+                $"api/v1/placements/{placement.Id}/publish?billboardCount=1",
+                new { });
+            InsufficientFundsPlacement = null;
+            SuccessMessage = $"Баланс пополнен на {amount.ToString("N2", RussianCulture)} $, размещение «{placement.VideoFileName}» оплачено ({result.ReservedAmount.ToString("N2", RussianCulture)} $) и опубликовано!";
+            await LoadAsync();
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+            await LoadAsync(clearError: false);
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void OpenBudgetModal(Billboard.Application.Contracts.PlacementDto placement)
+    {
+        BudgetModalPlacement = placement;
+        BudgetTopUpAmount = 10m;
+        ErrorMessage = null;
+        SuccessMessage = null;
+    }
+
+    private void CloseBudgetModal() => BudgetModalPlacement = null;
+
+    private async Task ConfirmAddBudgetAsync()
+    {
+        if (BudgetModalPlacement is null || BudgetTopUpAmount <= 0) return;
+        var target = BudgetModalPlacement;
+        await RunActionAsync(async () =>
+        {
+            await Api.PostAsync<Billboard.Application.Contracts.ReservationDto>(
+                $"api/v1/placements/{target.Id}/budget",
+                new Billboard.Application.Contracts.AddPlacementBudgetRequest(BudgetTopUpAmount, Guid.NewGuid().ToString("N")));
+            BudgetModalPlacement = null;
+            SuccessMessage = $"Бюджет размещения «{target.VideoFileName}» пополнен на {BudgetTopUpAmount.ToString("N2", RussianCulture)} $.";
         });
     }
 
-    private async Task ChangeStatusAsync(Billboard.Application.Contracts.PlacementDto placement, string action) =>
+    private async Task ChangeStatusAsync(Billboard.Application.Contracts.PlacementDto placement, string action, string message) =>
         await RunActionAsync(async () =>
         {
             await Api.PostAsync<Billboard.Application.Contracts.PlacementDto>(
                 $"api/v1/placements/{placement.Id}/{action}",
                 new { });
+            SuccessMessage = message;
         });
 
     private Task PauseAsync(Billboard.Application.Contracts.PlacementDto placement) =>
-        ChangeStatusAsync(placement, "pause");
+        ChangeStatusAsync(placement, "pause", $"Размещение «{placement.VideoFileName}» поставлено на паузу.");
 
     private Task ResumeAsync(Billboard.Application.Contracts.PlacementDto placement) =>
-        ChangeStatusAsync(placement, "resume");
+        ChangeStatusAsync(placement, "resume", $"Размещение «{placement.VideoFileName}» возобновлено.");
 
     private Task CancelAsync(Billboard.Application.Contracts.PlacementDto placement) =>
-        ChangeStatusAsync(placement, "cancel");
+        ChangeStatusAsync(placement, "cancel", $"Размещение «{placement.VideoFileName}» отменено, неиспользованный резерв возвращён на баланс.");
+
+    private Task DeleteAsync(Billboard.Application.Contracts.PlacementDto placement) =>
+        RunActionAsync(async () =>
+        {
+            await Api.DeleteAsync($"api/v1/placements/{placement.Id}");
+            SuccessMessage = $"Размещение «{placement.VideoFileName}» удалено.";
+        });
 
     private async Task RunActionAsync(Func<Task> action)
     {
         IsBusy = true;
         ErrorMessage = null;
+        SuccessMessage = null;
+        InsufficientFundsPlacement = null;
         try
         {
             await action();
@@ -136,12 +343,30 @@
         }
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool clearError = true)
     {
         try
         {
-            Placements = await Api.GetListAsync<Billboard.Application.Contracts.PlacementDto>("api/v1/placements?all=false");
-            ErrorMessage = null;
+            var placementsTask = Api.GetListAsync<Billboard.Application.Contracts.PlacementDto>("api/v1/placements?all=false");
+            var walletTask = Api.GetAsync<Billboard.Application.Contracts.WalletDto>("api/v1/billing/wallet");
+            await Task.WhenAll(placementsTask, walletTask);
+            Placements = await placementsTask;
+            Wallet = await walletTask;
+
+            Quotes.Clear();
+            var draftIds = Placements.Where(p => IsDraft(p.Status)).Select(p => p.Id).ToList();
+            var quoteTasks = draftIds.Select(async id =>
+            {
+                try { return (id, Quote: (Billboard.Application.Contracts.QuoteDto?)await Api.GetAsync<Billboard.Application.Contracts.QuoteDto>($"api/v1/billing/quote/{id}")); }
+                catch { return (id, Quote: (Billboard.Application.Contracts.QuoteDto?)null); }
+            });
+            foreach (var (id, quote) in await Task.WhenAll(quoteTasks))
+            {
+                if (quote is not null)
+                    Quotes[id] = quote;
+            }
+
+            if (clearError) ErrorMessage = null;
         }
         catch (BillboardApiException exception)
         {
@@ -163,5 +388,29 @@
 
     private static bool IsRunning(string status) =>
         status.Equals("Scheduled", StringComparison.OrdinalIgnoreCase) ||
+        status.Equals("Downloading", StringComparison.OrdinalIgnoreCase) ||
+        status.Equals("Ready", StringComparison.OrdinalIgnoreCase) ||
         status.Equals("Active", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDeletable(string status) =>
+        status.Equals("Draft", StringComparison.OrdinalIgnoreCase) ||
+        status.Equals("PendingPayment", StringComparison.OrdinalIgnoreCase) ||
+        status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase) ||
+        status.Equals("Completed", StringComparison.OrdinalIgnoreCase) ||
+        status.Equals("Failed", StringComparison.OrdinalIgnoreCase);
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Draft" => "Черновик",
+        "PendingPayment" => "Ожидает оплаты",
+        "Scheduled" => "Запланировано",
+        "Downloading" => "Загрузка на экран",
+        "Ready" => "Готово к эфиру",
+        "Active" => "В эфире",
+        "Paused" => "На паузе",
+        "Completed" => "Завершено",
+        "Cancelled" => "Отменено",
+        "Failed" => "Ошибка",
+        _ => status
+    };
 }

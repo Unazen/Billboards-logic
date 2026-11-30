@@ -106,6 +106,9 @@ public interface IPlacementService
 
     /// <summary>Отменяет размещение и возвращает неиспользованный резерв.</summary>
     Task<PlacementDto> CancelAsync(Guid userId, Guid id, CancellationToken ct = default);
+
+    /// <summary>Удаляет неактивное размещение (черновик, ожидающее оплаты, отменённое или завершённое).</summary>
+    Task DeleteAsync(Guid userId, bool isAdmin, Guid id, CancellationToken ct = default);
 }
 
 /// <summary>Серверная часть API симулятора: манифест, отчёт о кэше, конфигурация.</summary>

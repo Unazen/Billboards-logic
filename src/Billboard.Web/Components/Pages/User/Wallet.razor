@@ -58,12 +58,13 @@
                     <tbody>
                         @foreach (var transaction in RecentTransactions)
                         {
+                            var incoming = IsIncoming(transaction.Type);
                             <tr @key="transaction.Id">
                                 <td>@transaction.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
-                                <td>@transaction.Type</td>
+                                <td>@FormatType(transaction.Type)</td>
                                 <td>@transaction.Description</td>
-                                <td class="@(transaction.Amount >= 0 ? "amount-positive" : "amount-negative")">
-                                    @(transaction.Amount > 0 ? "+" : string.Empty)@transaction.Amount.ToString("N2", RussianCulture) $
+                                <td class="@(incoming ? "amount-positive" : "amount-negative")">
+                                    @(incoming ? "+" : "−")@Math.Abs(transaction.Amount).ToString("N2", RussianCulture) $
                                 </td>
                                 <td>@transaction.BalanceAfter.ToString("N2", RussianCulture) $</td>
                             </tr>
@@ -139,4 +140,21 @@
             ErrorMessage = "Не удалось подключиться к API.";
         }
     }
+
+    private static bool IsIncoming(string type) =>
+        type.Equals("TopUp", StringComparison.OrdinalIgnoreCase)
+        || type.Equals("Release", StringComparison.OrdinalIgnoreCase)
+        || type.Equals("Refund", StringComparison.OrdinalIgnoreCase)
+        || type.Equals("OwnerCredit", StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatType(string type) => type switch
+    {
+        "TopUp" => "Пополнение",
+        "Reservation" => "Резерв бюджета",
+        "Charge" => "Списание",
+        "Release" => "Возврат резерва",
+        "Refund" => "Возврат",
+        "OwnerCredit" => "Начисление владельцу",
+        _ => type
+    };
 }

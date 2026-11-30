@@ -40,8 +40,12 @@ public sealed class BillingService(AppDbContext db, WalletLedger ledger, ITariff
                 $"Резервирование невозможно в статусе {placement.Status}.");
 
         var quote = await BuildQuoteAsync(placement, billboardCount, ct);
+        if (quote.ExpectedPlays <= 0)
+            throw AppException.Validation("INVALID_QUOTE", "В выбранном расписании нет ни одного показа: проверьте даты, время и дни недели.");
+
+        // Бесплатный билборд (PricePerPlay == 0) или 100% скидка: резерв в кошельке не требуется.
         if (quote.TotalAmount <= 0)
-            throw AppException.Validation("INVALID_QUOTE", "Стоимость размещения равна нулю: проверьте расписание и частоту показов.");
+            return new ReservationDto(placementId, 0m, 0m, 0m, 0m);
 
         var wallet = await ledger.GetOrCreateWalletAsync(userId, ct);
         ledger.Reserve(wallet, quote.TotalAmount,

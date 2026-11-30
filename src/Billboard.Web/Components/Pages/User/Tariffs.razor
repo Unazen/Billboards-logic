@@ -63,10 +63,18 @@
                     {
                         <button class="billing-button secondary" disabled>Текущий тариф</button>
                     }
+                    else if (Wallet is not null && tariff.MonthlyPrice > Wallet.Balance)
+                    {
+                        var shortfall = tariff.MonthlyPrice - Wallet.Balance;
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            <small style="color:#b91c1c; font-size:11px;">Недостаточно средств: не хватает @shortfall.ToString("N2", RussianCulture) $</small>
+                            <a class="billing-button" href="/wallet">Пополнить баланс →</a>
+                        </div>
+                    }
                     else
                     {
                         <button class="billing-button" @onclick="() => SubscribeAsync(tariff)" disabled="@IsBusy">
-                            Подключить тариф
+                            @(tariff.MonthlyPrice == 0 ? "Перейти на бесплатный тариф" : $"Подключить за {FormatMoney(tariff.MonthlyPrice)} $")
                         </button>
                     }
                 </section>
@@ -124,7 +132,9 @@
                 "api/v1/billing/subscriptions",
                 new Billboard.Application.Contracts.SubscribeRequest(tariff.Id, Guid.NewGuid().ToString("N")));
             CurrentTariff = tariff;
-            Message = $"Тариф «{subscription.TariffName}» подключён до {subscription.EndAt.ToLocalTime():dd.MM.yyyy}.";
+            Wallet = await Api.GetAsync<Billboard.Application.Contracts.WalletDto>("api/v1/billing/wallet");
+            await Api.RefreshAccountAsync();
+            Message = $"Тариф «{subscription.TariffName}» подключён до {subscription.EndAt.ToLocalTime():dd.MM.yyyy}. Остаток баланса: {Wallet.Balance.ToString("N2", RussianCulture)} $.";
         }
         catch (BillboardApiException exception)
         {

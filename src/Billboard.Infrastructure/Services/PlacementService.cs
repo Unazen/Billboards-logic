@@ -27,6 +27,12 @@ public sealed class PlacementService(AppDbContext db, IScheduleValidator validat
         PlacementStatus.Scheduled, PlacementStatus.Downloading, PlacementStatus.Ready, PlacementStatus.Active
     };
 
+    private static readonly PlacementStatus[] DeletableStatuses =
+    {
+        PlacementStatus.Draft, PlacementStatus.PendingPayment, PlacementStatus.Cancelled,
+        PlacementStatus.Completed, PlacementStatus.Failed
+    };
+
     public const string ManualPause = "Manual";
 
     public async Task<IReadOnlyList<PlacementDto>> ListAsync(Guid userId, bool isAdmin, string? status, CancellationToken ct = default)
@@ -192,19 +198,29 @@ public sealed class PlacementService(AppDbContext db, IScheduleValidator validat
                 new { conflicts });
 
         var quote = await billing.QuoteDraftAsync(userId, placement, billboardCount, ct);
+        if (quote.ExpectedPlays <= 0)
+            throw AppException.Validation("INVALID_QUOTE",
+                "В выбранном расписании нет ни одного показа: проверьте даты, время и дни недели.");
 
         ReservationDto reservationResult;
-        try
+        if (quote.TotalAmount <= 0)
         {
-            reservationResult = await billing.ReserveAsync(userId, placement.Id, billboardCount, ct);
+            reservationResult = new ReservationDto(placement.Id, 0m, 0m, 0m, 0m);
         }
-        catch (AppException ex) when (ex.Code == "INSUFFICIENT_FUNDS")
+        else
         {
-            // Денег не хватило: размещение остаётся в базе и ждёт пополнения, ничего не списано.
-            placement.Status = PlacementStatus.PendingPayment;
-            SystemLogWriter.Add(db, userId, "PlacementAwaitingPayment", nameof(AdPlacement), placement.Id, "WARN");
-            await db.SaveChangesAsync(ct);
-            throw;
+            try
+            {
+                reservationResult = await billing.ReserveAsync(userId, placement.Id, billboardCount, ct);
+            }
+            catch (AppException ex) when (ex.Code == "INSUFFICIENT_FUNDS")
+            {
+                // Денег не хватило: размещение остаётся в базе и ждёт пополнения, ничего не списано.
+                placement.Status = PlacementStatus.PendingPayment;
+                SystemLogWriter.Add(db, userId, "PlacementAwaitingPayment", nameof(AdPlacement), placement.Id, "WARN");
+                await db.SaveChangesAsync(ct);
+                throw;
+            }
         }
 
         placement.Status = PlacementStatus.Scheduled;
@@ -242,8 +258,9 @@ public sealed class PlacementService(AppDbContext db, IScheduleValidator validat
         var reservation = await db.BudgetReservations.AsNoTracking()
             .FirstOrDefaultAsync(r => r.PlacementId == placement.Id, ct);
 
-        // Без денег в резерве показывать нельзя: размещение ждёт пополнения.
-        placement.Status = reservation is not null && reservation.Remaining >= reservation.PricePerPlay
+        // Без денег в резерве показывать нельзя (если только билборд не бесплатный): размещение ждёт пополнения.
+        var isFree = placement.Billboard?.PricePerPlay == 0m;
+        placement.Status = isFree || (reservation is not null && reservation.Remaining >= reservation.PricePerPlay)
             ? PlacementStatus.Scheduled
             : PlacementStatus.PendingPayment;
         placement.PauseReason = null;
@@ -267,6 +284,24 @@ public sealed class PlacementService(AppDbContext db, IScheduleValidator validat
         SystemLogWriter.Add(db, userId, "PlacementCancelled", nameof(AdPlacement), placement.Id);
         await db.SaveChangesAsync(ct);
         return (await MapManyAsync(new[] { placement }, ct))[0];
+    }
+
+    public async Task DeleteAsync(Guid userId, bool isAdmin, Guid id, CancellationToken ct = default)
+    {
+        var placement = await LoadAsync(id, ct);
+        if (!isAdmin && placement.OwnerId != userId) throw AppException.NotFound("Размещение");
+        if (!DeletableStatuses.Contains(placement.Status))
+            throw AppException.Conflict("INVALID_PLACEMENT_STATE",
+                $"Нельзя удалить активное размещение ({placement.Status}). Сначала отмените его.");
+
+        await billing.ReleaseAsync(placement.Id, ct);
+        var reservations = await db.BudgetReservations.Where(r => r.PlacementId == id).ToListAsync(ct);
+        if (reservations.Count > 0)
+            db.BudgetReservations.RemoveRange(reservations);
+
+        db.AdPlacements.Remove(placement);
+        SystemLogWriter.Add(db, userId, "PlacementDeleted", nameof(AdPlacement), id);
+        await db.SaveChangesAsync(ct);
     }
 
     // ---------- проверки ----------
