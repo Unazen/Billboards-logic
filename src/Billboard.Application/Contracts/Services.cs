@@ -139,6 +139,8 @@ public interface IBillboardService
     Task<BillboardCreatedDto> CreateAsync(BillboardUpsertRequest request, CancellationToken ct = default);
     Task<BillboardDto> UpdateAsync(Guid id, BillboardUpsertRequest request, CancellationToken ct = default);
     Task<BillboardDto> DisableAsync(Guid id, CancellationToken ct = default);
+    Task<BillboardDto> EnableAsync(Guid id, CancellationToken ct = default);
+    Task DeleteAsync(Guid id, CancellationToken ct = default);
     Task<BillboardCreatedDto> RotateDeviceTokenAsync(Guid id, CancellationToken ct = default);
     Task HeartbeatAsync(Guid billboardId, HeartbeatRequest request, CancellationToken ct = default);
 }

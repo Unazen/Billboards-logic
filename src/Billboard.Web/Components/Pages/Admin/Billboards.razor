@@ -7,39 +7,24 @@
 <div class="management-page">
     <div class="management-heading">
         <div>
-            <h1>Билборды</h1>
-            <p>Управление устройствами и их владельцами</p>
-            <a href="/admin/groups">Управление группами устройств →</a>
+            <h1>Управление билбордами</h1>
+            <p>Добавление, подробная настройка, отключение и удаление рекламных устройств</p>
         </div>
-        <span class="management-count">Всего: @Devices.Count</span>
+        <div class="management-heading-actions">
+            <a href="/admin/groups" class="action-button">Группы устройств →</a>
+            <span class="management-count">Всего: @Devices.Count</span>
+            <button type="button" class="primary-button" @onclick="OpenCreateModal" disabled="@IsBusy">+ Добавить билборд</button>
+        </div>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(Message))
     {
-        <p class="form-message" role="status">@Message</p>
+        <div class="billing-message success" role="status">@Message</div>
     }
     @if (!string.IsNullOrWhiteSpace(ErrorMessage))
     {
-        <p class="form-message" role="alert">@ErrorMessage</p>
+        <div class="billing-message" role="alert">@ErrorMessage</div>
     }
-
-    <section class="management-card">
-        <h2>Добавить билборд</h2>
-        <div class="add-form">
-            <input @bind="NewName" placeholder="Название устройства" maxlength="200" />
-            <input @bind="NewAddress" placeholder="Местоположение" maxlength="500" />
-            <input type="number" min="1" max="3600" step="1" @bind="NewAdvertCapacitySecondsPerHour" aria-label="Рекламная ёмкость, секунд в час" title="Рекламная ёмкость, секунд в час" />
-            <input type="number" min="0" max="100000" step="0.01" @bind="NewPricePerPlay" aria-label="Цена за показ ($ USD)" title="Цена за показ ($ USD)" />
-            <select @bind="SelectedOwnerId">
-                <option value="">Без владельца</option>
-                @foreach (var user in Users.Where(user => user.Roles.Contains("Client", StringComparer.OrdinalIgnoreCase)))
-                {
-                    <option value="@user.Id">@user.DisplayName (@user.Email)</option>
-                }
-            </select>
-            <button class="primary-button" @onclick="CreateDeviceAsync" disabled="@IsBusy">+ Добавить</button>
-        </div>
-    </section>
 
     <section class="management-card">
         <h2>Список устройств</h2>
@@ -47,52 +32,69 @@
         {
             <p>Загрузка устройств…</p>
         }
+        else if (Devices.Count == 0)
+        {
+            <p class="field-hint" style="font-size:13px;">Билбордов пока нет. Нажмите «+ Добавить билборд», чтобы зарегистрировать первое устройство.</p>
+        }
         else
         {
             <div class="table-wrapper">
                 <table class="management-table">
-                    <thead><tr><th>ID</th><th>Название</th><th>Местоположение</th><th>Владелец</th><th>Цена за показ ($)</th><th>Ёмкость, с/ч</th><th>Состояние</th><th>Последнее соединение</th><th>Действие</th></tr></thead>
+                    <thead>
+                        <tr>
+                            <th>Устройство</th>
+                            <th>Местоположение</th>
+                            <th>Владелец</th>
+                            <th>Цена показа ($)</th>
+                            <th>Ёмкость / Кэш</th>
+                            <th>Состояние</th>
+                            <th>Последний сигнал</th>
+                            <th>Действия</th>
+                        </tr>
+                    </thead>
                     <tbody>
                         @foreach (var device in Devices)
                         {
                             var owner = Users.FirstOrDefault(user => user.Id == device.OwnerId);
                             var disabled = device.Status.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
+                            var online = device.Status.Equals("Online", StringComparison.OrdinalIgnoreCase);
                             <tr @key="device.Id">
-                                <td>@device.Id</td>
-                                <td>@device.Name</td>
-                                <td>@device.Address</td>
-                                <td>@(owner?.DisplayName ?? "Не назначен")</td>
-                                <td>$@device.PricePerPlay.ToString("0.00##") USD</td>
-                                <td>@device.AdvertCapacitySecondsPerHour</td>
-                                <td>@device.Status</td>
+                                <td>
+                                    <strong>@device.Name</strong>
+                                    <div style="font-family:monospace; font-size:11px; color:#778196;">@device.Id</div>
+                                </td>
+                                <td>
+                                    @device.Address
+                                    <div style="font-size:11px; color:#778196;">@device.TimeZoneId</div>
+                                </td>
+                                <td>@(owner?.DisplayName ?? "Компания")</td>
+                                <td><strong>$@device.PricePerPlay.ToString("0.00##")</strong> <small style="color:#778196;">USD</small></td>
+                                <td>
+                                    @device.AdvertCapacitySecondsPerHour сек./ч
+                                    <div style="font-size:11px; color:#778196;">Кэш: @FormatCapacityGb(device.CapacityBytes) ГБ</div>
+                                </td>
+                                <td>
+                                    <span class="client-status @(online ? "online" : disabled ? "paused" : "offline")">
+                                        <i></i>@StatusLabel(device.Status)
+                                    </span>
+                                </td>
                                 <td>@(device.LastSeenAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "Нет данных")</td>
                                 <td>
-                                    <button class="action-button" @onclick="() => BeginEdit(device)" disabled="@IsBusy">Изменить</button>
-                                    <button class="action-button" @onclick="() => SetDeviceDisabledAsync(device)" disabled="@(IsBusy || disabled)">@(disabled ? "Отключено" : "Отключить")</button>
+                                    <div class="action-group">
+                                        <button type="button" class="action-button" @onclick="() => OpenEditModal(device)" disabled="@IsBusy">Изменить</button>
+                                        <a href="@($"/admin/streams?billboardId={device.Id}")" class="action-button">Эфир</a>
+                                        @if (disabled)
+                                        {
+                                            <button type="button" class="action-button" @onclick="() => EnableDeviceAsync(device)" disabled="@IsBusy">Включить</button>
+                                        }
+                                        else
+                                        {
+                                            <button type="button" class="action-button" @onclick="() => DisableDeviceAsync(device)" disabled="@IsBusy">Отключить</button>
+                                        }
+                                        <button type="button" class="delete-button" @onclick="() => OpenDeleteModal(device)" disabled="@IsBusy">Удалить</button>
+                                    </div>
                                 </td>
                             </tr>
-                            @if (EditingDeviceId == device.Id)
-                            {
-                                <tr>
-                                    <td colspan="9">
-                                        <div class="billboard-edit-form">
-                                            <input @bind="EditName" aria-label="Название билборда" />
-                                            <input @bind="EditAddress" aria-label="Местоположение билборда" />
-                                            <select @bind="EditOwnerId" aria-label="Владелец билборда">
-                                                <option value="">Без владельца</option>
-                                                @foreach (var user in Users.Where(user => user.Roles.Contains("Client", StringComparer.OrdinalIgnoreCase)))
-                                                {
-                                                    <option value="@user.Id">@user.DisplayName (@user.Email)</option>
-                                                }
-                                            </select>
-                                            <input type="number" min="1" max="3600" step="1" @bind="EditAdvertCapacitySecondsPerHour" aria-label="Рекламная ёмкость, секунд в час" />
-                                            <input type="number" min="0.0001" max="100000" step="0.01" @bind="EditPricePerPlay" aria-label="Цена за показ" />
-                                            <button class="primary-button" @onclick="() => SaveDeviceAsync(device)" disabled="@IsBusy">Сохранить</button>
-                                            <button class="action-button" @onclick="CancelEdit" disabled="@IsBusy">Отмена</button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            }
                         }
                     </tbody>
                 </table>
@@ -101,20 +103,175 @@
     </section>
 </div>
 
+@if (IsFormModalOpen)
+{
+    <div class="app-modal-backdrop" @onclick="CloseFormModal">
+        <div class="app-modal" @onclick:stopPropagation>
+            <div class="app-modal-header">
+                <div>
+                    <h2>@(EditingDevice is null ? "Новый билборд" : $"Редактирование билборда: {EditingDevice.Name}")</h2>
+                    <p>
+                        @(EditingDevice is null
+                            ? "Заполните параметры нового рекламного экрана. После создания система сгенерирует ID и токен устройства для симулятора."
+                            : $"ID устройства: {EditingDevice.Id}. Все изменения сразу сохраняются в базе данных.")
+                    </p>
+                </div>
+                <button type="button" class="app-modal-close" @onclick="CloseFormModal" aria-label="Закрыть">✕</button>
+            </div>
+            <div class="app-modal-body">
+                @if (!string.IsNullOrWhiteSpace(ModalErrorMessage))
+                {
+                    <div class="billing-message" role="alert">@ModalErrorMessage</div>
+                }
+
+                <div class="modal-field-grid">
+                    <div class="modal-field">
+                        <label for="bb-name">Название билборда *</label>
+                        <input id="bb-name" @bind="FormName" maxlength="200" placeholder="Например: Экран на центральной площади" />
+                        <p class="field-hint">Отображается клиентам в каталоге, при создании расписаний, в статистике и окне трансляций.</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-address">Адрес / местоположение *</label>
+                        <input id="bb-address" @bind="FormAddress" maxlength="500" placeholder="Например: пр. Независимости, 10" />
+                        <p class="field-hint">Физическое расположение экрана — помогает клиентам выбирать нужные точки показа.</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-price">Цена за один показ ($ USD) *</label>
+                        <input id="bb-price" type="number" min="0" max="100000" step="0.01" @bind="FormPricePerPlay" />
+                        <p class="field-hint">
+                            Базовая стоимость 1 подтверждённого показа ролика в USD (0 — бесплатный экран).
+                            Изменение влияет только на новые расчёты и публикации; уже оплаченные размещения сохраняют старую цену.
+                        </p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-advert-cap">Рекламная ёмкость (сек./час) *</label>
+                        <input id="bb-advert-cap" type="number" min="1" max="3600" step="1" @bind="FormAdvertCapacitySecondsPerHour" />
+                        <p class="field-hint">
+                            Сколько секунд рекламы в час может показывать билборд (от 1 до 3600 с/ч).
+                            Используется планировщиком при проверке конфликтов и доступности слотов.
+                        </p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-cache-gb">Лимит локального кэша (ГБ) *</label>
+                        <input id="bb-cache-gb" type="number" min="1" max="4096" step="1" @bind="FormCacheLimitGb" />
+                        <p class="field-hint">
+                            Максимальный объём диска устройства для хранения скачанных роликов (по умолчанию 32 ГБ).
+                            При переполнении симулятор автоматически удаляет ролики вне текущего расписания.
+                        </p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-tz">Часовой пояс (TimeZoneId) *</label>
+                        <input id="bb-tz" list="billboard-timezones" @bind="FormTimeZoneId" placeholder="UTC" />
+                        <datalist id="billboard-timezones">
+                            <option value="UTC" />
+                            <option value="Europe/Moscow" />
+                            <option value="Europe/Minsk" />
+                            <option value="Europe/Berlin" />
+                            <option value="Europe/London" />
+                            <option value="America/New_York" />
+                            <option value="Asia/Almaty" />
+                            <option value="Asia/Dubai" />
+                            <option value="Asia/Tokyo" />
+                        </datalist>
+                        <p class="field-hint">
+                            Локальное время билборда (IANA/Windows ID). По этому часовому поясу проверяются часы расписания
+                            при формировании манифеста устройства и расчёте стоимости.
+                        </p>
+                    </div>
+
+                    <div class="modal-field full-width">
+                        <label for="bb-owner">Владелец устройства</label>
+                        <select id="bb-owner" @bind="FormOwnerId">
+                            <option value="">Устройство компании (без персонального владельца)</option>
+                            @foreach (var user in Users.Where(user => user.Roles.Contains("Client", StringComparer.OrdinalIgnoreCase)))
+                            {
+                                <option value="@user.Id">@user.DisplayName (@user.Email)</option>
+                            }
+                        </select>
+                        <p class="field-hint">
+                            Определяет, у какого клиента устройство появится в разделе «Мои билборды» как собственное.
+                            Устройства без владельца принадлежат компании и доступны всем клиентам для аренды.
+                        </p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-lat">Широта (опционально)</label>
+                        <input id="bb-lat" type="number" min="-90" max="90" step="0.000001" @bind="FormLatitude" placeholder="53.9006" />
+                        <p class="field-hint">GPS-широта установки экрана от −90 до 90.</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="bb-lon">Долгота (опционально)</label>
+                        <input id="bb-lon" type="number" min="-180" max="180" step="0.000001" @bind="FormLongitude" placeholder="27.5590" />
+                        <p class="field-hint">GPS-долгота установки экрана от −180 до 180.</p>
+                    </div>
+                </div>
+            </div>
+            <div class="app-modal-footer">
+                <button type="button" class="action-button" @onclick="CloseFormModal" disabled="@IsBusy">Отмена</button>
+                <button type="button" class="primary-button" @onclick="SaveFormModalAsync" disabled="@IsBusy">
+                    @(IsBusy ? "Сохранение…" : EditingDevice is null ? "Создать билборд" : "Сохранить изменения")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (DeletingDevice is not null)
+{
+    <div class="app-modal-backdrop" @onclick="CloseDeleteModal">
+        <div class="app-modal narrow" @onclick:stopPropagation>
+            <div class="app-modal-header">
+                <div>
+                    <h2>Удалить билборд?</h2>
+                    <p>@DeletingDevice.Name</p>
+                </div>
+                <button type="button" class="app-modal-close" @onclick="CloseDeleteModal" aria-label="Закрыть">✕</button>
+            </div>
+            <div class="app-modal-body">
+                <p style="margin:0; font-size:13px; line-height:1.5; color:#374151;">
+                    Устройство <strong>@DeletingDevice.Name</strong> (<code>@DeletingDevice.Id</code>) будет полностью удалено из системы,
+                    включая его членство в группах, историю heartbeat и кэш-отчёты.
+                </p>
+                <p class="field-hint">
+                    Если на билборде есть активные, запланированные или приостановленные размещения, удаление будет заблокировано — сначала их нужно отменить.
+                    Если нужно лишь временно остановить устройство, используйте кнопку «Отключить».
+                </p>
+            </div>
+            <div class="app-modal-footer">
+                <button type="button" class="action-button" @onclick="CloseDeleteModal" disabled="@IsBusy">Отмена</button>
+                <button type="button" class="delete-button" @onclick="ConfirmDeleteAsync" disabled="@IsBusy">
+                    @(IsBusy ? "Удаление…" : "Удалить навсегда")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private IReadOnlyList<Billboard.Application.Contracts.BillboardDto> Devices { get; set; } = [];
     private IReadOnlyList<Billboard.Application.Contracts.AdminUserDto> Users { get; set; } = [];
-    private string NewName { get; set; } = string.Empty;
-    private string NewAddress { get; set; } = string.Empty;
-    private string SelectedOwnerId { get; set; } = string.Empty;
-    private int NewAdvertCapacitySecondsPerHour { get; set; } = 1800;
-    private decimal NewPricePerPlay { get; set; } = 0.05m;
-    private Guid? EditingDeviceId { get; set; }
-    private string EditName { get; set; } = string.Empty;
-    private string EditAddress { get; set; } = string.Empty;
-    private string EditOwnerId { get; set; } = string.Empty;
-    private int EditAdvertCapacitySecondsPerHour { get; set; }
-    private decimal EditPricePerPlay { get; set; }
+
+    private bool IsFormModalOpen { get; set; }
+    private Billboard.Application.Contracts.BillboardDto? EditingDevice { get; set; }
+    private Billboard.Application.Contracts.BillboardDto? DeletingDevice { get; set; }
+
+    private string FormName { get; set; } = string.Empty;
+    private string FormAddress { get; set; } = string.Empty;
+    private string FormOwnerId { get; set; } = string.Empty;
+    private int FormAdvertCapacitySecondsPerHour { get; set; } = 1800;
+    private decimal FormPricePerPlay { get; set; } = 0.05m;
+    private int FormCacheLimitGb { get; set; } = 32;
+    private string FormTimeZoneId { get; set; } = "UTC";
+    private decimal? FormLatitude { get; set; }
+    private decimal? FormLongitude { get; set; }
+    private string? ModalErrorMessage { get; set; }
+
     private string? Message { get; set; }
     private string? ErrorMessage { get; set; }
     private bool IsLoading { get; set; } = true;
@@ -122,14 +279,66 @@
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
-    private async Task CreateDeviceAsync()
+    private void OpenCreateModal()
     {
-        if (string.IsNullOrWhiteSpace(NewName) ||
-            string.IsNullOrWhiteSpace(NewAddress) ||
-            NewAdvertCapacitySecondsPerHour is < 1 or > 3600 ||
-            NewPricePerPlay is <= 0 or > 100000)
+        EditingDevice = null;
+        FormName = string.Empty;
+        FormAddress = string.Empty;
+        FormOwnerId = string.Empty;
+        FormAdvertCapacitySecondsPerHour = 1800;
+        FormPricePerPlay = 0.05m;
+        FormCacheLimitGb = 32;
+        FormTimeZoneId = "UTC";
+        FormLatitude = null;
+        FormLongitude = null;
+        ModalErrorMessage = null;
+        IsFormModalOpen = true;
+    }
+
+    private void OpenEditModal(Billboard.Application.Contracts.BillboardDto device)
+    {
+        EditingDevice = device;
+        FormName = device.Name;
+        FormAddress = device.Address;
+        FormOwnerId = device.OwnerId?.ToString() ?? string.Empty;
+        FormAdvertCapacitySecondsPerHour = device.AdvertCapacitySecondsPerHour;
+        FormPricePerPlay = device.PricePerPlay;
+        FormCacheLimitGb = Math.Max(1, (int)Math.Round(device.CapacityBytes / (1024d * 1024 * 1024)));
+        FormTimeZoneId = string.IsNullOrWhiteSpace(device.TimeZoneId) ? "UTC" : device.TimeZoneId;
+        FormLatitude = device.Latitude;
+        FormLongitude = device.Longitude;
+        ModalErrorMessage = null;
+        IsFormModalOpen = true;
+    }
+
+    private void CloseFormModal()
+    {
+        IsFormModalOpen = false;
+        EditingDevice = null;
+        ModalErrorMessage = null;
+    }
+
+    private async Task SaveFormModalAsync()
+    {
+        ModalErrorMessage = null;
+        if (string.IsNullOrWhiteSpace(FormName) || string.IsNullOrWhiteSpace(FormAddress))
         {
-            ErrorMessage = "Укажите название, местоположение, ёмкость от 1 до 3600 секунд в час и цену больше нуля.";
+            ModalErrorMessage = "Заполните название и адрес билборда.";
+            return;
+        }
+        if (FormAdvertCapacitySecondsPerHour is < 1 or > 3600)
+        {
+            ModalErrorMessage = "Рекламная ёмкость должна быть от 1 до 3600 секунд в час.";
+            return;
+        }
+        if (FormPricePerPlay is < 0 or > 100000)
+        {
+            ModalErrorMessage = "Цена за показ должна быть от 0 до 100 000 USD.";
+            return;
+        }
+        if (FormCacheLimitGb is < 1 or > 4096)
+        {
+            ModalErrorMessage = "Лимит локального кэша должен быть от 1 до 4096 ГБ.";
             return;
         }
 
@@ -138,30 +347,44 @@
         ErrorMessage = null;
         try
         {
-            Guid? ownerId = Guid.TryParse(SelectedOwnerId, out var owner) ? owner : null;
-            var created = await Api.PostAsync<Billboard.Application.Contracts.BillboardCreatedDto>(
-                "api/v1/admin/billboards",
-                new Billboard.Application.Contracts.BillboardUpsertRequest(
-                    NewName.Trim(),
-                    NewAddress.Trim(),
-                    null,
-                    null,
-                    32L * 1024 * 1024 * 1024,
-                    NewAdvertCapacitySecondsPerHour,
-                    NewPricePerPlay,
-                    null,
-                    ownerId));
-            NewName = NewAddress = string.Empty;
-            Message = $"Устройство создано. Сохраните токен устройства: {created.DeviceToken}";
+            Guid? ownerId = Guid.TryParse(FormOwnerId, out var owner) ? owner : null;
+            var capacityBytes = FormCacheLimitGb * 1024L * 1024 * 1024;
+            var tz = string.IsNullOrWhiteSpace(FormTimeZoneId) ? "UTC" : FormTimeZoneId.Trim();
+            var request = new Billboard.Application.Contracts.BillboardUpsertRequest(
+                FormName.Trim(),
+                FormAddress.Trim(),
+                FormLatitude,
+                FormLongitude,
+                capacityBytes,
+                FormAdvertCapacitySecondsPerHour,
+                FormPricePerPlay,
+                tz,
+                ownerId);
+
+            if (EditingDevice is null)
+            {
+                var created = await Api.PostAsync<Billboard.Application.Contracts.BillboardCreatedDto>(
+                    "api/v1/admin/billboards", request);
+                Message = $"Билборд «{created.Billboard.Name}» создан. ID: {created.Billboard.Id} · Токен устройства: {created.DeviceToken}";
+            }
+            else
+            {
+                await Api.PatchAsync<Billboard.Application.Contracts.BillboardDto>(
+                    $"api/v1/admin/billboards/{EditingDevice.Id}", request);
+                Message = $"Параметры билборда «{FormName.Trim()}» сохранены.";
+            }
+
+            IsFormModalOpen = false;
+            EditingDevice = null;
             await LoadAsync();
         }
         catch (BillboardApiException exception)
         {
-            ErrorMessage = exception.Message;
+            ModalErrorMessage = exception.Message;
         }
         catch (HttpRequestException)
         {
-            ErrorMessage = "Не удалось подключиться к API.";
+            ModalErrorMessage = "Не удалось подключиться к API.";
         }
         finally
         {
@@ -169,79 +392,44 @@
         }
     }
 
-    private void BeginEdit(Billboard.Application.Contracts.BillboardDto device)
+    private async Task DisableDeviceAsync(Billboard.Application.Contracts.BillboardDto device) =>
+        await RunDeviceActionAsync(
+            async () => await Api.PostAsync<Billboard.Application.Contracts.BillboardDto>($"api/v1/admin/billboards/{device.Id}/disable", new { }),
+            $"Билборд «{device.Name}» отключён.");
+
+    private async Task EnableDeviceAsync(Billboard.Application.Contracts.BillboardDto device) =>
+        await RunDeviceActionAsync(
+            async () => await Api.PostAsync<Billboard.Application.Contracts.BillboardDto>($"api/v1/admin/billboards/{device.Id}/enable", new { }),
+            $"Билборд «{device.Name}» включён.");
+
+    private void OpenDeleteModal(Billboard.Application.Contracts.BillboardDto device)
     {
-        EditingDeviceId = device.Id;
-        EditName = device.Name;
-        EditAddress = device.Address;
-        EditOwnerId = device.OwnerId?.ToString() ?? string.Empty;
-        EditAdvertCapacitySecondsPerHour = device.AdvertCapacitySecondsPerHour;
-        EditPricePerPlay = device.PricePerPlay;
+        DeletingDevice = device;
         ErrorMessage = null;
         Message = null;
     }
 
-    private void CancelEdit() => EditingDeviceId = null;
+    private void CloseDeleteModal() => DeletingDevice = null;
 
-    private async Task SaveDeviceAsync(Billboard.Application.Contracts.BillboardDto device)
+    private async Task ConfirmDeleteAsync()
     {
-        if (string.IsNullOrWhiteSpace(EditName) ||
-            string.IsNullOrWhiteSpace(EditAddress) ||
-            EditAdvertCapacitySecondsPerHour is < 1 or > 3600 ||
-            EditPricePerPlay is <= 0 or > 100000)
-        {
-            ErrorMessage = "Укажите название, местоположение, ёмкость от 1 до 3600 секунд в час и цену больше нуля.";
-            return;
-        }
+        if (DeletingDevice is null) return;
+        var target = DeletingDevice;
+        await RunDeviceActionAsync(
+            async () => await Api.DeleteAsync($"api/v1/admin/billboards/{target.Id}"),
+            $"Билборд «{target.Name}» полностью удалён из системы.");
+        DeletingDevice = null;
+    }
 
+    private async Task RunDeviceActionAsync(Func<Task> action, string successMessage)
+    {
         IsBusy = true;
         Message = null;
         ErrorMessage = null;
         try
         {
-            Guid? ownerId = Guid.TryParse(EditOwnerId, out var owner) ? owner : null;
-            await Api.PatchAsync<Billboard.Application.Contracts.BillboardDto>(
-                $"api/v1/admin/billboards/{device.Id}",
-                new Billboard.Application.Contracts.BillboardUpsertRequest(
-                    EditName.Trim(),
-                    EditAddress.Trim(),
-                    device.Latitude,
-                    device.Longitude,
-                    device.CapacityBytes,
-                    EditAdvertCapacitySecondsPerHour,
-                    EditPricePerPlay,
-                    device.TimeZoneId,
-                    ownerId));
-            EditingDeviceId = null;
-            Message = $"Настройки устройства {EditName.Trim()} сохранены.";
-            await LoadAsync();
-        }
-        catch (BillboardApiException exception)
-        {
-            ErrorMessage = exception.Message;
-        }
-        catch (HttpRequestException)
-        {
-            ErrorMessage = "Не удалось подключиться к API.";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
-
-    private async Task SetDeviceDisabledAsync(Billboard.Application.Contracts.BillboardDto device)
-    {
-        if (device.Status.Equals("Disabled", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        IsBusy = true;
-        Message = null;
-        ErrorMessage = null;
-        try
-        {
-            await Api.PostAsync<Billboard.Application.Contracts.BillboardDto>($"api/v1/admin/billboards/{device.Id}/disable", new { });
-            Message = $"Устройство {device.Name} отключено.";
+            await action();
+            Message = successMessage;
             await LoadAsync();
         }
         catch (BillboardApiException exception)
@@ -282,4 +470,16 @@
             IsLoading = false;
         }
     }
+
+    private static string FormatCapacityGb(long bytes) =>
+        Math.Max(1, (int)Math.Round(bytes / (1024d * 1024 * 1024))).ToString();
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Online" => "В сети",
+        "Offline" => "Офлайн",
+        "Disabled" => "Отключён",
+        "Error" => "Ошибка",
+        _ => status
+    };
 }

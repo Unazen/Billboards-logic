@@ -150,6 +150,18 @@ public class AdminBillboardsController(IBillboardService billboards) : ApiContro
     public async Task<ActionResult<BillboardDto>> Disable(Guid id, CancellationToken ct) =>
         Ok(await billboards.DisableAsync(id, ct));
 
+    [HttpPost("{id:guid}/enable")]
+    public async Task<ActionResult<BillboardDto>> Enable(Guid id, CancellationToken ct) =>
+        Ok(await billboards.EnableAsync(id, ct));
+
+    /// <summary>Полное удаление билборда (запрещено 409 BILLBOARD_IN_USE при наличии активных размещений).</summary>
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        await billboards.DeleteAsync(id, ct);
+        return NoContent();
+    }
+
     [HttpPost("{id:guid}/rotate-device-token")]
     public async Task<ActionResult<BillboardCreatedDto>> RotateToken(Guid id, CancellationToken ct) =>
         Ok(await billboards.RotateDeviceTokenAsync(id, ct));

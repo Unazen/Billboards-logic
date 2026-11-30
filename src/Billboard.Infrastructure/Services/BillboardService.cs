@@ -66,6 +66,91 @@ public sealed class BillboardService(AppDbContext db) : IBillboardService
         return Map(billboard);
     }
 
+    public async Task<BillboardDto> EnableAsync(Guid id, CancellationToken ct = default)
+    {
+        var billboard = await db.Billboards.FirstOrDefaultAsync(b => b.Id == id, ct)
+                        ?? throw AppException.NotFound("Билборд");
+        if (billboard.Status == BillboardStatus.Disabled)
+            billboard.Status = BillboardStatus.Offline;
+        SystemLogWriter.Add(db, null, "BillboardEnabled", nameof(BillboardDevice), id);
+        await db.SaveChangesAsync(ct);
+        return Map(billboard);
+    }
+
+    private static readonly PlacementStatus[] BlockingPlacementStatuses =
+    [
+        PlacementStatus.PendingPayment,
+        PlacementStatus.Scheduled,
+        PlacementStatus.Downloading,
+        PlacementStatus.Ready,
+        PlacementStatus.Active,
+        PlacementStatus.Paused
+    ];
+
+    public async Task DeleteAsync(Guid id, CancellationToken ct = default)
+    {
+        var billboard = await db.Billboards.FirstOrDefaultAsync(b => b.Id == id, ct)
+                        ?? throw AppException.NotFound("Билборд");
+
+        var activePlacements = await db.AdPlacements
+            .Where(p => p.BillboardId == id && BlockingPlacementStatuses.Contains(p.Status))
+            .Select(p => p.Id)
+            .ToListAsync(ct);
+
+        if (activePlacements.Count > 0)
+            throw AppException.Conflict("BILLBOARD_IN_USE",
+                $"Нельзя удалить билборд: на нём есть активные или ожидающие оплаты размещения ({activePlacements.Count}). Сначала отмените их.",
+                new { placementIds = activePlacements });
+
+        // Освобождаем остатки резервов у неактивных размещений (например, групповых черновиков) перед удалением.
+        var inactivePlacements = await db.AdPlacements
+            .Where(p => p.BillboardId == id)
+            .ToListAsync(ct);
+
+        if (inactivePlacements.Count > 0)
+        {
+            var placementIds = inactivePlacements.Select(p => p.Id).ToList();
+            var reservations = await db.BudgetReservations
+                .Where(r => placementIds.Contains(r.PlacementId))
+                .ToListAsync(ct);
+
+            var ledger = new WalletLedger(db);
+            foreach (var reservation in reservations)
+            {
+                var remaining = reservation.Remaining;
+                if (remaining > 0)
+                {
+                    var wallet = await db.Wallets.FirstOrDefaultAsync(w => w.Id == reservation.WalletId, ct);
+                    if (wallet is not null)
+                    {
+                        var newReleased = reservation.ReleasedAmount + remaining;
+                        ledger.Release(wallet, remaining, $"release:{reservation.Id:N}:{newReleased:0.####}",
+                            reservation.PlacementId, "Возврат резерва при удалении билборда");
+                        reservation.ReleasedAmount = newReleased;
+                    }
+                }
+            }
+
+            if (reservations.Count > 0)
+                db.BudgetReservations.RemoveRange(reservations);
+
+            db.AdPlacements.RemoveRange(inactivePlacements);
+        }
+
+        var memberships = await db.BillboardGroupMembers.Where(m => m.BillboardId == id).ToListAsync(ct);
+        if (memberships.Count > 0) db.BillboardGroupMembers.RemoveRange(memberships);
+
+        var heartbeats = await db.DeviceHeartbeats.Where(h => h.BillboardId == id).ToListAsync(ct);
+        if (heartbeats.Count > 0) db.DeviceHeartbeats.RemoveRange(heartbeats);
+
+        var cached = await db.DeviceCachedVideos.Where(c => c.BillboardId == id).ToListAsync(ct);
+        if (cached.Count > 0) db.DeviceCachedVideos.RemoveRange(cached);
+
+        db.Billboards.Remove(billboard);
+        SystemLogWriter.Add(db, null, "BillboardDeleted", nameof(BillboardDevice), id, "OK", billboard.Name);
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task<BillboardCreatedDto> RotateDeviceTokenAsync(Guid id, CancellationToken ct = default)
     {
         var billboard = await db.Billboards.FirstOrDefaultAsync(b => b.Id == id, ct)
