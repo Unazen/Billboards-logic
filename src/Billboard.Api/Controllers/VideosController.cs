@@ -1,14 +1,19 @@
 using Billboard.Api.Infrastructure;
 using Billboard.Application.Contracts;
+using Billboard.Infrastructure.Media;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Billboard.Api.Controllers;
 
 [ApiController]
 [Authorize]
 [Route("api/v1/videos")]
-public class VideosController(IVideoService videos) : ApiControllerBase
+public class VideosController(
+    IVideoService videos,
+    MediaTokenService mediaTokens,
+    IOptions<MediaOptions> mediaOptions) : ApiControllerBase
 {
     /// <summary>Медиатека текущего клиента (администратор может запросить все: ?all=true).</summary>
     [HttpGet]
@@ -52,8 +57,39 @@ public class VideosController(IVideoService videos) : ApiControllerBase
         return NoContent();
     }
 
-    /// <summary>Временная ссылка на скачивание оригинала.</summary>
+    /// <summary>Временная HTTP-ссылка на скачивание оригинала.</summary>
     [HttpGet("{id:guid}/download")]
-    public async Task<IActionResult> Download(Guid id, CancellationToken ct) =>
-        Ok(new { url = (await videos.GetDownloadUrlAsync(UserId, IsAdmin, id, ct)).ToString() });
+    public async Task<IActionResult> Download(Guid id, CancellationToken ct)
+    {
+        var url = await videos.GetDownloadUrlAsync(UserId, IsAdmin, id, ct);
+        if (url.IsFile)
+        {
+            var ttl = TimeSpan.FromMinutes(Math.Max(1, mediaOptions.Value.DownloadUrlTtlMinutes));
+            url = mediaTokens.BuildAbsoluteUrl(Request, id, preferVariant: false, ttl);
+        }
+        return Ok(new { url = url.ToString() });
+    }
+
+    /// <summary>Временная подписанная ссылка для предпросмотра видео в веб-интерфейсе.</summary>
+    [HttpGet("{id:guid}/playback-link")]
+    public async Task<ActionResult<VideoPlaybackLinkDto>> PlaybackLink(Guid id, CancellationToken ct)
+    {
+        var video = await videos.GetAsync(UserId, IsAdmin, id, ct);
+        if (!video.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase))
+            return Conflict(new { code = "VIDEO_NOT_READY", message = "Видео ещё не готово к воспроизведению." });
+
+        var ttl = TimeSpan.FromMinutes(Math.Max(15, mediaOptions.Value.DownloadUrlTtlMinutes));
+        var token = mediaTokens.CreateToken(id, preferVariant: true, ttl);
+        var absoluteUrl = mediaTokens.BuildAbsoluteUrl(Request, id, preferVariant: true, ttl).ToString();
+        return Ok(new VideoPlaybackLinkDto(id, token, absoluteUrl, DateTimeOffset.UtcNow.Add(ttl)));
+    }
+
+    /// <summary>Потоковое воспроизведение видео с проверкой прав доступа (Bearer).</summary>
+    [HttpGet("{id:guid}/stream")]
+    public async Task<IActionResult> Stream(Guid id, CancellationToken ct)
+    {
+        await videos.GetAsync(UserId, IsAdmin, id, ct);
+        var media = await videos.OpenPlaybackStreamAsync(id, preferVariant: true, ct);
+        return File(media.Content, media.ContentType, enableRangeProcessing: true);
+    }
 }

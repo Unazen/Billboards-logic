@@ -31,8 +31,11 @@ public class BillboardDevice
     /// <summary>IANA или Windows id часового пояса билборда.</summary>
     public string TimeZoneId { get; set; } = "UTC";
 
-    /// <summary>SHA-256 токена устройства (сам токен не хранится).</summary>
+    /// <summary>SHA-256 токена устройства для аутентификации симулятора.</summary>
     public string? DeviceTokenHash { get; set; }
+
+    /// <summary>Зашифрованная копия токена устройства (DataProtection) для отображения администратору.</summary>
+    public string? DeviceTokenProtected { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

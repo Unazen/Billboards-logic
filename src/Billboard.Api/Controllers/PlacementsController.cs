@@ -12,7 +12,7 @@ namespace Billboard.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/v1/placements")]
-public class PlacementsController(IPlacementService placements) : ApiControllerBase
+public class PlacementsController(IPlacementService placements, IBillingService billing) : ApiControllerBase
 {
     /// <summary>Список размещений: клиенту — свои, администратору — все (?all=true).</summary>
     [HttpGet]
@@ -69,4 +69,18 @@ public class PlacementsController(IPlacementService placements) : ApiControllerB
     [HttpPost("{id:guid}/cancel")]
     public async Task<ActionResult<PlacementDto>> Cancel(Guid id, CancellationToken ct) =>
         Ok(await placements.CancelAsync(UserId, id, ct));
+
+    /// <summary>Пополнение резерва размещения (снимает паузу по исчерпанию бюджета).</summary>
+    [HttpPost("{id:guid}/budget")]
+    public async Task<ActionResult<ReservationDto>> AddBudget(
+        Guid id, [FromBody] AddPlacementBudgetRequest request, CancellationToken ct) =>
+        Ok(await billing.AddToReservationAsync(UserId, id, request.Amount, request.IdempotencyKey, ct));
+
+    /// <summary>Удаление неактивного размещения (черновик, ожидает оплаты, отменено, завершено).</summary>
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        await placements.DeleteAsync(UserId, IsAdmin, id, ct);
+        return NoContent();
+    }
 }

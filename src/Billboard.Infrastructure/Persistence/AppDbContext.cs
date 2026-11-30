@@ -57,6 +57,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             e.Property(x => x.Longitude).HasPrecision(9, 6);
             e.Property(x => x.TimeZoneId).HasMaxLength(100);
             e.Property(x => x.DeviceTokenHash).HasMaxLength(100);
+            e.Property(x => x.DeviceTokenProtected).HasMaxLength(2000);
             e.HasIndex(x => x.OwnerId);
         });
 

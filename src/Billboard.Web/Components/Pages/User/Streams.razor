@@ -1,8 +1,10 @@
 @page "/streams"
 @page "/admin/streams"
 
+@implements IDisposable
 @inject ApiSession Session
 @inject BillboardApiClient Api
+@inject NavigationManager Navigation
 
 <PageTitle>Просмотр трансляций | Billboard</PageTitle>
 
@@ -10,14 +12,44 @@
     <div class="client-page-heading">
         <div>
             <h1>Просмотр трансляций</h1>
-            <p>@(Session.IsAdministrator ? "Состояние устройств системы" : "Состояние ваших билбордов")</p>
+            <p>@(Session.IsAdministrator ? "Прямой эфир и состояние всех экранов системы" : "Прямой эфир и состояние доступных билбордов")</p>
         </div>
-        <span class="client-count">Устройств: @Devices.Count</span>
+        <div class="stream-header-actions">
+            <span class="client-count">Экранов: @FilteredStreams.Count</span>
+            <span class="client-count">В эфире: @StreamItems.Count(s => s.IsBroadcasting)</span>
+            <button type="button" class="action-button" @onclick="RefreshAsync" disabled="@IsRefreshing">
+                @(IsRefreshing ? "Обновление…" : "↻ Обновить")
+            </button>
+        </div>
     </div>
 
-    <div class="client-demo-note">
-        <span aria-hidden="true">ⓘ</span>
-        API проекта пока не предоставляет endpoint видеотрансляции. Ниже показан реальный статус устройств, без имитации видеоэфира.
+    <div class="stream-toolbar">
+        <div class="stream-filter-tabs">
+            <button type="button" class="stream-tab @(FilterMode == "all" ? "active" : string.Empty)" @onclick='() => FilterMode = "all"'>
+                Все (@StreamItems.Count)
+            </button>
+            <button type="button" class="stream-tab @(FilterMode == "broadcasting" ? "active" : string.Empty)" @onclick='() => FilterMode = "broadcasting"'>
+                С видео (@StreamItems.Count(s => s.IsBroadcasting))
+            </button>
+            <button type="button" class="stream-tab @(FilterMode == "online" ? "active" : string.Empty)" @onclick='() => FilterMode = "online"'>
+                В сети (@StreamItems.Count(s => s.IsOnline))
+            </button>
+        </div>
+
+        <div class="stream-toolbar-right">
+            @if (!Session.IsAdministrator)
+            {
+                <label class="stream-scope-toggle">
+                    <input type="checkbox" checked="@ShowAllCatalog" @onchange="ToggleCatalogScopeAsync" />
+                    <span>Показать все билборды сети</span>
+                </label>
+            }
+            @if (SelectedBillboardId is not null)
+            {
+                <button type="button" class="action-button" @onclick="ClearSelectedBillboardAsync">Показать все экраны</button>
+            }
+            <input type="search" class="stream-search" placeholder="Поиск билборда…" @bind="SearchText" @bind:event="oninput" />
+        </div>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(ErrorMessage))
@@ -26,76 +58,265 @@
     }
     else if (IsLoading)
     {
-        <div class="client-panel client-empty-state">Загрузка устройств…</div>
+        <div class="client-panel client-empty-state">Загрузка трансляций…</div>
     }
-    else if (Devices.Count == 0)
+    else if (FilteredStreams.Count == 0)
     {
         <section class="client-panel client-empty-state">
-            <h2>Нет доступных устройств</h2>
-            <p>Устройства появятся после добавления или назначения аккаунту.</p>
+            <h2>@(StreamItems.Count == 0 ? "Нет доступных устройств" : "По выбранному фильтру экранов нет")</h2>
+            <p>
+                @(StreamItems.Count == 0
+                    ? "Создайте расписание на билборде или включите отображение всех устройств сети."
+                    : "Попробуйте выбрать вкладку «Все» или очистить поиск.")
+            </p>
+            @if (!Session.IsAdministrator && StreamItems.Count == 0 && !ShowAllCatalog)
+            {
+                <div style="margin-top: 14px;">
+                    <button type="button" class="primary-button" @onclick="EnableAllCatalogAsync">Показать все билборды сети</button>
+                </div>
+            }
         </section>
     }
     else
     {
-        <section class="client-panel">
-            <div class="client-responsive-table">
-                <table class="client-table">
-                    <thead>
-                        <tr><th>Устройство</th><th>Статус</th><th>Последнее соединение</th><th>Буфер устройства</th></tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var device in Devices)
+        <div class="client-stream-grid">
+            @foreach (var stream in FilteredStreams)
+            {
+                var current = GetCurrentItem(stream);
+                var currentIndex = GetCurrentIndex(stream);
+                var videoUrl = current is not null ? $"/media/files/{Uri.EscapeDataString(current.MediaToken)}" : null;
+                var isDisabled = stream.Status.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
+
+                <section class="client-panel client-stream-card" @key="stream.BillboardId">
+                    <div class="stream-screen @(stream.IsBroadcasting ? "has-video" : "no-signal")">
+                        @if (stream.IsBroadcasting && current is not null && videoUrl is not null)
                         {
-                            <tr @key="device.Id">
-                                <td><strong>@device.Name</strong><small>@device.Id</small></td>
-                                <td><span class="client-status @(IsOnline(device.Status) ? "online" : "offline")"><i></i>@device.Status</span></td>
-                                <td>@(device.LastSeenAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "Нет данных")</td>
-                                <td>@FormatBytes(device.CacheUsedBytes) / @FormatBytes(device.CapacityBytes)</td>
-                            </tr>
+                            <video @key="@($"{stream.BillboardId}:{current.PlacementId}:{currentIndex}")"
+                                   src="@videoUrl"
+                                   class="stream-video"
+                                   autoplay
+                                   muted
+                                   playsinline
+                                   controls
+                                   loop="@(stream.Playlist.Count == 1)"
+                                   @onended="() => AdvanceVideo(stream.BillboardId, stream.Playlist.Count)">
+                            </video>
+
+                            <div class="stream-badge-row">
+                                <span class="stream-live-pill @(stream.IsOnline ? "online" : "scheduled")">
+                                    <i></i>
+                                    @(stream.IsOnline ? "LIVE · В ЭФИРЕ" : "ЭФИР ПО РАСПИСАНИЮ · ОФЛАЙН")
+                                </span>
+                                <span class="stream-clip-pill">
+                                    @(currentIndex + 1) / @stream.Playlist.Count · @current.DurationSeconds.ToString("0.#") сек.
+                                </span>
+                            </div>
                         }
-                    </tbody>
-                </table>
-            </div>
-        </section>
+                        else
+                        {
+                            <div class="stream-empty-screen">
+                                <span class="stream-empty-icon">@(isDisabled ? "⊘" : stream.IsOnline ? "◷" : "▷")</span>
+                                <strong>
+                                    @(isDisabled
+                                        ? "Билборд отключён администратором"
+                                        : stream.IsOnline
+                                            ? "Симулятор в сети — нет активного видео на этот час"
+                                            : "Нет активной трансляции")
+                                </strong>
+                                <small>
+                                    @(isDisabled
+                                        ? "Включите устройство в разделе управления билбордами."
+                                        : "Опубликуйте расписание на текущее время, чтобы видео вышло в эфир.")
+                                </small>
+                                @if (!Session.IsAdministrator && !isDisabled)
+                                {
+                                    <a href="/schedules/create" class="primary-button" style="margin-top:8px;">+ Создать расписание</a>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    @if (current is not null)
+                    {
+                        <div class="stream-now-playing">
+                            <div class="stream-now-playing-info">
+                                <strong>Сейчас играет: @current.FileName</strong>
+                                <small>@current.MinimumPlaysPerHour показов/ч · @current.DurationSeconds.ToString("0.##") сек.</small>
+                            </div>
+                            @if (stream.Playlist.Count > 1)
+                            {
+                                <div class="stream-player-buttons">
+                                    <button type="button" class="action-button" title="Предыдущий ролик" @onclick="() => StepVideo(stream.BillboardId, stream.Playlist.Count, -1)">⏮</button>
+                                    <button type="button" class="action-button" title="Следующий ролик" @onclick="() => StepVideo(stream.BillboardId, stream.Playlist.Count, 1)">⏭</button>
+                                </div>
+                            }
+                        </div>
+
+                        @if (stream.Playlist.Count > 1)
+                        {
+                            <div class="stream-playlist">
+                                @for (var i = 0; i < stream.Playlist.Count; i++)
+                                {
+                                    var idx = i;
+                                    var item = stream.Playlist[i];
+                                    <button type="button"
+                                            class="stream-playlist-chip @(idx == currentIndex ? "active" : string.Empty)"
+                                            @onclick="() => SelectVideo(stream.BillboardId, idx)">
+                                        @(idx + 1). @item.FileName (@item.DurationSeconds.ToString("0.#") с)
+                                    </button>
+                                }
+                            </div>
+                        }
+                    }
+
+                    <div class="client-stream-meta">
+                        <div>
+                            <strong>@stream.Name</strong>
+                            <small>@stream.Address · @stream.TimeZoneId</small>
+                        </div>
+                        <span class="client-status @(stream.IsOnline ? "online" : isDisabled ? "paused" : "offline")">
+                            <i></i>@StatusLabel(stream.Status)
+                        </span>
+                    </div>
+
+                    <div class="stream-footer-details">
+                        <span>Последний сигнал: @(stream.LastSeenAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss") ?? "Нет данных")</span>
+                        <span>Кэш: @FormatBytes(stream.CacheUsedBytes) / @FormatBytes(stream.CapacityBytes)</span>
+                        @if (stream.LastPlaybackAt is not null)
+                        {
+                            <span>Последний показ: @stream.LastPlaybackAt.Value.ToLocalTime().ToString("HH:mm:ss")</span>
+                        }
+                    </div>
+                </section>
+            }
+        </div>
     }
 </div>
 
 @code {
-    private IReadOnlyList<Billboard.Application.Contracts.AdminDeviceDto> Devices { get; set; } = [];
+    private IReadOnlyList<Billboard.Application.Contracts.BillboardStreamDto> StreamItems { get; set; } = [];
+    private Dictionary<Guid, int> PlaylistIndexes { get; } = [];
+    private string FilterMode { get; set; } = "all";
+    private string SearchText { get; set; } = string.Empty;
+    private bool ShowAllCatalog { get; set; }
+    private Guid? SelectedBillboardId { get; set; }
     private string? ErrorMessage { get; set; }
     private bool IsLoading { get; set; } = true;
+    private bool IsRefreshing { get; set; }
+    private PeriodicTimer? _refreshTimer;
+    private CancellationTokenSource? _cts;
+
+    private IReadOnlyList<Billboard.Application.Contracts.BillboardStreamDto> FilteredStreams => StreamItems
+        .Where(s => FilterMode switch
+        {
+            "broadcasting" => s.IsBroadcasting,
+            "online" => s.IsOnline,
+            _ => true
+        })
+        .Where(s => string.IsNullOrWhiteSpace(SearchText)
+                    || s.Name.Contains(SearchText, StringComparison.OrdinalIgnoreCase)
+                    || s.Address.Contains(SearchText, StringComparison.OrdinalIgnoreCase))
+        .ToList();
 
     protected override async Task OnInitializedAsync()
     {
+        ParseQueryString();
+        await LoadAsync();
+
+        _cts = new CancellationTokenSource();
+        _refreshTimer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        _ = AutoRefreshLoopAsync(_cts.Token);
+    }
+
+    private void ParseQueryString()
+    {
+        var uri = new Uri(Navigation.Uri);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+        if (query.TryGetValue("billboardId", out var idStr) && Guid.TryParse(idStr.FirstOrDefault(), out var id))
+            SelectedBillboardId = id;
+    }
+
+    private async Task AutoRefreshLoopAsync(CancellationToken ct)
+    {
         try
         {
-            var path = Session.IsAdministrator
-                ? "api/v1/admin/devices"
-                : "api/v1/billboards?mine=true";
-            if (Session.IsAdministrator)
+            while (_refreshTimer is not null && await _refreshTimer.WaitForNextTickAsync(ct))
             {
-                Devices = await Api.GetListAsync<Billboard.Application.Contracts.AdminDeviceDto>(path);
+                await InvokeAsync(async () =>
+                {
+                    await LoadAsync(silent: true);
+                    StateHasChanged();
+                });
             }
-            else
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        IsRefreshing = true;
+        await LoadAsync();
+        IsRefreshing = false;
+    }
+
+    private async Task ToggleCatalogScopeAsync(ChangeEventArgs e)
+    {
+        ShowAllCatalog = e.Value is true;
+        await LoadAsync();
+    }
+
+    private async Task EnableAllCatalogAsync()
+    {
+        ShowAllCatalog = true;
+        await LoadAsync();
+    }
+
+    private async Task ClearSelectedBillboardAsync()
+    {
+        SelectedBillboardId = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync(bool silent = false)
+    {
+        try
+        {
+            var parameters = new List<string>();
+            if (Session.IsAdministrator || ShowAllCatalog)
+                parameters.Add("all=true");
+            if (SelectedBillboardId is { } id)
+                parameters.Add($"billboardId={id}");
+
+            var query = parameters.Count > 0 ? "?" + string.Join("&", parameters) : string.Empty;
+            var fresh = await Api.GetListAsync<Billboard.Application.Contracts.BillboardStreamDto>($"api/v1/streams{query}");
+
+            // Сохраняем текущие индексы воспроизведения, чтобы автообновление не сбивало ролик.
+            foreach (var item in fresh)
             {
-                var billboards = await Api.GetListAsync<Billboard.Application.Contracts.BillboardDto>(path);
-                Devices = billboards.Select(item => new Billboard.Application.Contracts.AdminDeviceDto(
-                    item.Id,
-                    item.Name,
-                    item.Status,
-                    item.LastSeenAt,
-                    null,
-                    0,
-                    item.CapacityBytes)).ToList();
+                if (!PlaylistIndexes.TryGetValue(item.BillboardId, out var idx) || idx >= item.Playlist.Count)
+                {
+                    var initial = 0;
+                    if (item.CurrentVideoAssetId is { } currentId)
+                    {
+                        var found = item.Playlist.ToList().FindIndex(p => p.VideoAssetId == currentId);
+                        if (found >= 0) initial = found;
+                    }
+                    PlaylistIndexes[item.BillboardId] = initial;
+                }
             }
+
+            StreamItems = fresh;
+            ErrorMessage = null;
         }
         catch (BillboardApiException exception)
         {
-            ErrorMessage = exception.Message;
+            if (!silent) ErrorMessage = exception.Message;
         }
         catch (HttpRequestException)
         {
-            ErrorMessage = "Не удалось подключиться к API.";
+            if (!silent) ErrorMessage = "Не удалось подключиться к API.";
         }
         finally
         {
@@ -103,12 +324,50 @@
         }
     }
 
-    private static bool IsOnline(string status) =>
-        status.Equals("Online", StringComparison.OrdinalIgnoreCase) ||
-        status.Equals("В сети", StringComparison.OrdinalIgnoreCase);
+    private int GetCurrentIndex(Billboard.Application.Contracts.BillboardStreamDto stream)
+    {
+        if (stream.Playlist.Count == 0) return 0;
+        var idx = PlaylistIndexes.GetValueOrDefault(stream.BillboardId, 0);
+        return idx >= 0 && idx < stream.Playlist.Count ? idx : 0;
+    }
+
+    private Billboard.Application.Contracts.StreamPlaylistItemDto? GetCurrentItem(Billboard.Application.Contracts.BillboardStreamDto stream) =>
+        stream.Playlist.Count == 0 ? null : stream.Playlist[GetCurrentIndex(stream)];
+
+    private void AdvanceVideo(Guid billboardId, int count)
+    {
+        if (count <= 1) return;
+        StepVideo(billboardId, count, 1);
+    }
+
+    private void StepVideo(Guid billboardId, int count, int delta)
+    {
+        if (count <= 0) return;
+        var current = PlaylistIndexes.GetValueOrDefault(billboardId, 0);
+        PlaylistIndexes[billboardId] = (current + delta + count) % count;
+    }
+
+    private void SelectVideo(Guid billboardId, int index) =>
+        PlaylistIndexes[billboardId] = index;
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "Online" => "В сети",
+        "Offline" => "Офлайн",
+        "Disabled" => "Отключён",
+        "Error" => "Ошибка",
+        _ => status
+    };
 
     private static string FormatBytes(long bytes) =>
         bytes >= 1024L * 1024 * 1024
             ? $"{bytes / (1024d * 1024 * 1024):N1} ГБ"
             : $"{bytes / 1024d / 1024:N0} МБ";
+
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _refreshTimer?.Dispose();
+        _cts?.Dispose();
+    }
 }

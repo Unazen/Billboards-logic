@@ -64,12 +64,19 @@
     font-size: 30px;
 }
 
+.admin-stat-card ::deep a,
+.admin-stat-card ::deep .nav-link,
+.section-heading ::deep .admin-link,
 .admin-stat-card a,
-.admin-stat-card .nav-link,
 .admin-link {
     color: #5365cf;
     font-size: 13px;
     text-decoration: none;
+}
+
+.admin-stat-card ::deep a:hover,
+.section-heading ::deep .admin-link:hover {
+    text-decoration: underline;
 }
 
 .admin-event-list {

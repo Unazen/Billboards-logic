@@ -11,9 +11,14 @@ var builder = WebApplication.CreateBuilder(args);
 // ---------- Инфраструктура: PostgreSQL, MinIO, сервисы домена ----------
 builder.Services.AddBillboardInfrastructure(builder.Configuration);
 
-// Ключи защиты данных (подпись bearer-токенов) переживают перезапуск контейнера, если задан путь.
+// Ключи защиты данных (подпись bearer-токенов и временных медиа-ссылок) переживают перезапуск контейнера, если задан путь.
 if (builder.Configuration["DataProtection:KeysPath"] is { Length: > 0 } keysPath)
     builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+else
+    builder.Services.AddDataProtection();
+
+builder.Services.AddSingleton<MediaTokenService>();
+builder.Services.AddSingleton<Billboard.Application.Contracts.IDeviceTokenProtector, DataProtectionDeviceTokenProtector>();
 
 // ---------- Identity: пользователи и роли Admin / Client ----------
 builder.Services

@@ -57,7 +57,7 @@
     margin-bottom: 10px;
 }
 
-.menu-link {
+.menu-section ::deep .menu-link {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -69,20 +69,23 @@
     transition: background 0.2s, color 0.2s;
 }
 
-.menu-link:hover {
+.menu-section ::deep .menu-link:hover {
     background: #26344c;
     color: white;
+    text-decoration: none;
 }
 
-.menu-link.active {
+.menu-section ::deep .menu-link.active {
     background: #3978ed;
     color: white;
+    text-decoration: none;
 }
 
-.menu-icon {
+.menu-section ::deep .menu-icon {
     width: 20px;
     text-align: center;
     font-size: 17px;
+    flex-shrink: 0;
 }
 
 .sidebar-footer {
@@ -149,7 +152,7 @@
 
     .brand-name,
     .menu-label,
-    .menu-link span:not(.menu-icon),
+    .menu-section ::deep .menu-link span:not(.menu-icon),
     .user-info,
     .account-switch-link span:not(:first-child) {
         display: none;
@@ -160,7 +163,7 @@
         padding: 0 0 30px;
     }
 
-    .menu-link {
+    .menu-section ::deep .menu-link {
         justify-content: center;
         padding: 12px 5px;
     }

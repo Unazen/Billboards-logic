@@ -23,8 +23,8 @@
         <div class="admin-stats">
             <div class="admin-stat-card"><span class="stat-icon">👥</span><span class="stat-label">Пользователи</span><strong>@UserCountLabel</strong><NavLink href="/admin/users">Управление пользователями →</NavLink></div>
             <div class="admin-stat-card"><span class="stat-icon">📺</span><span class="stat-label">Билборды</span><strong>@Devices.Count</strong><NavLink href="/admin/billboards">Управление билбордами →</NavLink></div>
-            <div class="admin-stat-card"><span class="stat-icon">🟢</span><span class="stat-label">В сети</span><strong>@Devices.Count(device => IsOnline(device.Status))</strong><span class="stat-description">Устройств работают</span></div>
-            <div class="admin-stat-card"><span class="stat-icon">🔴</span><span class="stat-label">Не в сети</span><strong>@Devices.Count(device => !IsOnline(device.Status))</strong><span class="stat-description">Требуют проверки</span></div>
+            <div class="admin-stat-card"><span class="stat-icon">🟢</span><span class="stat-label">В сети</span><strong>@Devices.Count(device => IsOnline(device.Status))</strong><NavLink href="/admin/streams">Смотреть трансляции →</NavLink></div>
+            <div class="admin-stat-card"><span class="stat-icon">💎</span><span class="stat-label">Тарифы и цены</span><strong>USD</strong><NavLink href="/admin/tariffs">Настроить тарифы и цены →</NavLink></div>
         </div>
 
         <section class="admin-section">

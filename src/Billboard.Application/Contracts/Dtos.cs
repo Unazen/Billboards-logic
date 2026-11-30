@@ -26,6 +26,12 @@ public record VideoDto(
 /// <summary>Источник для устройства: куда идти за файлом. Используется при сборке manifest.</summary>
 public record VideoSourceDto(Guid VideoId, Uri Url, long SizeBytes, string? Checksum);
 
+/// <summary>Поток видеофайла для HTTP-стриминга и скачивания устройствами.</summary>
+public record VideoStreamDto(Stream Content, string ContentType, string FileName, long SizeBytes);
+
+/// <summary>Временная подписанная ссылка на воспроизведение/скачивание видео.</summary>
+public record VideoPlaybackLinkDto(Guid VideoId, string Token, string Url, DateTimeOffset ExpiresAt);
+
 // ---------- Тарифы ----------
 public record TariffDto(
     Guid Id,
@@ -126,8 +132,21 @@ public record BillboardUpsertRequest(
     string? TimeZoneId,
     Guid? OwnerId = null);
 
-/// <summary>Токен возвращается один раз при создании или ротации.</summary>
+/// <summary>Токен возвращается при создании или ротации.</summary>
 public record BillboardCreatedDto(BillboardDto Billboard, string DeviceToken);
+
+/// <summary>Данные для подключения симулятора к билборду (только для администратора).</summary>
+public record BillboardConnectionDto(
+    Guid BillboardId,
+    string BillboardName,
+    string Address,
+    string Status,
+    string? DeviceToken,
+    bool HasStoredToken,
+    string ApiBaseUrl,
+    string BashCommand,
+    string PowerShellCommand,
+    string EnvSnippet);
 
 // ---------- Устройства ----------
 public record HeartbeatRequest(string? SimulatorVersion, string? Status);

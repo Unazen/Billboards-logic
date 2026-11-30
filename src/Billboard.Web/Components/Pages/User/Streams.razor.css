@@ -1,0 +1,214 @@
+.stream-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.stream-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.stream-filter-tabs {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.stream-tab {
+    padding: 8px 14px;
+    border: 1px solid #dfe3eb;
+    border-radius: 8px;
+    background: #fff;
+    color: #536174;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.stream-tab.active {
+    border-color: #3978ed;
+    background: #3978ed;
+    color: #fff;
+}
+
+.stream-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.stream-scope-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: #536174;
+    cursor: pointer;
+}
+
+.stream-search {
+    min-width: 210px;
+    padding: 8px 12px;
+    border: 1px solid #dfe3eb;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 13px;
+}
+
+.stream-screen {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #0f172a;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.stream-video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+    display: block;
+}
+
+.stream-badge-row {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.stream-live-pill,
+.stream-clip-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+
+.stream-live-pill i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+}
+
+.stream-live-pill.scheduled i {
+    background: #f59e0b;
+}
+
+.stream-empty-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 24px;
+    text-align: center;
+    color: #cbd5e1;
+}
+
+.stream-empty-icon {
+    font-size: 32px;
+    color: #64748b;
+}
+
+.stream-empty-screen strong {
+    font-size: 14px;
+    color: #f1f5f9;
+}
+
+.stream-empty-screen small {
+    font-size: 12px;
+    color: #94a3b8;
+    max-width: 340px;
+}
+
+.stream-now-playing {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 2px 6px;
+    border-bottom: 1px solid #f0f2f6;
+}
+
+.stream-now-playing-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.stream-now-playing-info strong {
+    font-size: 12px;
+    color: #172033;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.stream-now-playing-info small {
+    font-size: 11px;
+    color: #778196;
+}
+
+.stream-player-buttons {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.stream-playlist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 2px 4px;
+}
+
+.stream-playlist-chip {
+    padding: 4px 9px;
+    border: 1px solid #dfe3eb;
+    border-radius: 999px;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.stream-playlist-chip.active {
+    border-color: #3978ed;
+    background: #eff5ff;
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.stream-footer-details {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 4px 2px 2px;
+    color: #8b95a5;
+    font-size: 11px;
+}

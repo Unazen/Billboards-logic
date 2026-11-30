@@ -1,5 +1,8 @@
 @page "/schedules/create"
 
+@using Billboard.Application.Billing
+@using Billboard.Application.Scheduling
+
 @inject BillboardApiClient Api
 @inject NavigationManager Navigation
 
@@ -7,7 +10,10 @@
 
 <div class="create-page">
     <div class="page-heading">
-        <div><h1>Создание расписания</h1><p>Создайте рекламное размещение на билборде или группе устройств</p></div>
+        <div>
+            <h1>Создание расписания</h1>
+            <p>Настройте рекламное размещение, рассчитайте стоимость и сразу оплатите публикацию</p>
+        </div>
         <a href="/schedules" class="back-button">← Назад к расписаниям</a>
     </div>
 
@@ -15,44 +21,82 @@
     {
         <div class="error-message" role="alert">@ErrorMessage</div>
     }
+    @if (!string.IsNullOrWhiteSpace(SuccessMessage))
+    {
+        <div class="billing-message success" role="status" style="margin-bottom: 18px;">@SuccessMessage</div>
+    }
 
     @if (IsLoading)
     {
-        <section class="form-section">Загрузка доступных материалов и устройств…</section>
+        <section class="form-section">Загрузка доступных материалов, устройств и баланса…</section>
     }
     else
     {
-        <section class="form-section">
+        <div class="client-stat-grid client-stat-grid-three" style="margin-bottom: 20px; max-width: 860px;">
+            <div class="client-stat-card">
+                <span class="client-stat-icon green">$</span>
+                <span class="client-stat-label">Доступный баланс</span>
+                <strong>@((Wallet?.Balance ?? 0m).ToString("N2", RussianCulture)) $</strong>
+                <small><a href="/wallet" class="client-table-link">Пополнить баланс →</a></small>
+            </div>
+            <div class="client-stat-card">
+                <span class="client-stat-icon blue">◇</span>
+                <span class="client-stat-label">Текущий тариф</span>
+                <strong style="font-size: 18px;">@(CurrentTariff?.Name ?? "—")</strong>
+                <small>Скидка на группы: @((CurrentTariff?.MultiBillboardDiscountPercent ?? 0m).ToString("0.##"))%</small>
+            </div>
+            <div class="client-stat-card">
+                <span class="client-stat-icon orange">◷</span>
+                <span class="client-stat-label">Предварительная стоимость</span>
+                <strong>@EstimatedTotal.ToString("N2", RussianCulture) $</strong>
+                <small>@EstimatedPlays показов · @EstimatedHours.ToString("0.#") ч</small>
+            </div>
+        </div>
+
+        @if (ReadyVideos.Count == 0)
+        {
+            <div class="billing-message" role="alert" style="max-width: 860px; margin-bottom: 18px;">
+                В вашей медиатеке пока нет готовых видеороликов (со статусом «Готово»).
+                <a href="/videos" class="client-table-link" style="margin-left: 8px; font-weight: 700;">Загрузить видео →</a>
+            </div>
+        }
+
+        <section class="form-section" style="max-width: 860px;">
             <h2>Параметры размещения</h2>
-            <form @onsubmit="CreatePlacementAsync" @onsubmit:preventDefault>
+            <form @onsubmit="() => SubmitAsync(publishImmediately: true)" @onsubmit:preventDefault>
                 <div class="form-group">
                     <label for="video">Видеоролик</label>
-                    <select id="video" @bind="SelectedVideoId" required>
-                        <option value="">Выберите видео</option>
-                        @foreach (var video in Videos)
+                    <select id="video" @bind="SelectedVideoId" @bind:after="ClearValidation" required>
+                        <option value="">Выберите готовый видеоролик</option>
+                        @foreach (var video in ReadyVideos)
                         {
-                            <option value="@video.Id">@video.FileName (@video.Status)</option>
+                            var duration = video.DurationSeconds is > 0 ? $"{video.DurationSeconds:0.##} сек." : "длительность неизвестна";
+                            <option value="@video.Id">@video.FileName (@duration)</option>
                         }
                     </select>
+                    <small class="field-hint">
+                        Отображаются только ролики, прошедшие проверку и готовые к трансляции.
+                        <a href="/videos" class="client-table-link">Открыть медиатеку →</a>
+                    </small>
                 </div>
 
                 <div class="form-group">
                     <label for="target-type">Назначение</label>
                     <select id="target-type" @bind="TargetType" @bind:after="OnTargetTypeChanged">
-                        <option value="device">Отдельное устройство</option>
-                        <option value="group">Группа устройств</option>
+                        <option value="device">Отдельный билборд</option>
+                        <option value="group">Группа билбордов (действует скидка тарифа)</option>
                     </select>
                 </div>
 
                 <div class="form-group">
                     <label for="target">@(TargetType == "device" ? "Билборд" : "Группа устройств")</label>
-                    <select id="target" @bind="SelectedTargetId" required>
+                    <select id="target" @bind="SelectedTargetId" @bind:after="ClearValidation" required>
                         <option value="">Выберите назначение</option>
                         @if (TargetType == "device")
                         {
                             @foreach (var device in Billboards)
                             {
-                                <option value="@device.Id">@device.Name — @device.Address</option>
+                                <option value="@device.Id">@device.Name — @device.Address ($@device.PricePerPlay.ToString("0.00##")/показ · @device.TimeZoneId)</option>
                             }
                         }
                         else
@@ -63,39 +107,121 @@
                             }
                         }
                     </select>
+                    @if (TargetType == "device" && SelectedBillboard is { } selectedBb)
+                    {
+                        <small class="field-hint">
+                            Цена за показ: <strong>$@selectedBb.PricePerPlay.ToString("0.00##") USD</strong> ·
+                            Ёмкость: <strong>@selectedBb.AdvertCapacitySecondsPerHour сек./ч</strong> ·
+                            Часовой пояс: <strong>@selectedBb.TimeZoneId</strong>
+                        </small>
+                    }
+                    else if (TargetType == "group" && SelectedGroup is { } selectedGrp)
+                    {
+                        <small class="field-hint">
+                            В группе <strong>@selectedGrp.Billboards.Count</strong> билборд(ов).
+                            @if (selectedGrp.Billboards.Count > 1 && (CurrentTariff?.MultiBillboardDiscountPercent ?? 0m) > 0m)
+                            {
+                                <span>Применяется скидка тарифа «@CurrentTariff!.Name»: <strong>@CurrentTariff.MultiBillboardDiscountPercent.ToString("0.##")%</strong>.</span>
+                            }
+                        </small>
+                    }
                 </div>
 
                 <h2 class="period-heading">Период действия и время показа</h2>
                 <div class="date-fields">
-                    <div class="form-group"><label for="start-date">Дата начала</label><input id="start-date" type="date" @bind="StartDate" /></div>
-                    <div class="form-group"><label for="end-date">Дата окончания</label><input id="end-date" type="date" @bind="EndDate" /></div>
+                    <div class="form-group"><label for="start-date">Дата начала</label><input id="start-date" type="date" @bind="StartDate" @bind:after="ClearValidation" /></div>
+                    <div class="form-group"><label for="end-date">Дата окончания</label><input id="end-date" type="date" @bind="EndDate" @bind:after="ClearValidation" /></div>
                 </div>
                 <div class="date-fields">
-                    <div class="form-group"><label for="start-time">Время начала</label><input id="start-time" type="time" @bind="StartTime" /></div>
-                    <div class="form-group"><label for="end-time">Время окончания</label><input id="end-time" type="time" @bind="EndTime" /></div>
+                    <div class="form-group"><label for="start-time">Время начала</label><input id="start-time" type="time" @bind="StartTime" @bind:after="ClearValidation" /></div>
+                    <div class="form-group"><label for="end-time">Время окончания</label><input id="end-time" type="time" @bind="EndTime" @bind:after="ClearValidation" /></div>
                 </div>
                 <div class="form-group">
                     <label>Дни недели</label>
-                    <div class="day-selector">
+                    <div class="day-selector" style="display:flex; flex-wrap:wrap; gap:12px;">
                         @foreach (var day in Days)
                         {
-                            <label><input type="checkbox" checked="@SelectedDays.Contains(day.Value)" @onchange="() => ToggleDay(day.Value)" /> @day.Label</label>
+                            <label style="display:inline-flex; align-items:center; gap:6px; font-weight:500; cursor:pointer;">
+                                <input type="checkbox" style="width:auto;" checked="@SelectedDays.Contains(day.Value)" @onchange="() => ToggleDay(day.Value)" />
+                                @day.Label
+                            </label>
                         }
                     </div>
                 </div>
                 <div class="form-group">
                     <label for="plays-per-hour">Минимальное количество показов в час</label>
-                    <input id="plays-per-hour" type="number" min="1" max="600" @bind="MinimumPlaysPerHour" />
+                    <input id="plays-per-hour" type="number" min="1" max="600" @bind="MinimumPlaysPerHour" @bind:after="ClearValidation" />
                 </div>
-                @if (Quote is not null)
-                {
-                    <p class="form-message">Предварительная стоимость: @Quote.TotalAmount.ToString("N2") $</p>
-                }
 
-                <div class="form-actions">
+                <div class="client-panel" style="background:#f8fafc; margin-top: 20px; padding: 18px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+                        <div>
+                            <strong style="font-size:15px; color:#172033;">Расчёт стоимости и оплата</strong>
+                            <p class="field-hint">При публикации сумма резервируется на кошельке и списывается по мере подтверждённых показов; при отмене остаток возвращается.</p>
+                        </div>
+                        <button type="button" class="action-button" @onclick="ValidateAvailabilityAsync" disabled="@IsBusy">
+                            Проверить доступность
+                        </button>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; font-size:13px;">
+                        <div><span style="color:#64748b; display:block; font-size:11px;">Часов трансляции</span><strong>@EstimatedHours.ToString("0.##") ч</strong></div>
+                        <div><span style="color:#64748b; display:block; font-size:11px;">Ожидаемо показов</span><strong>@EstimatedPlays</strong></div>
+                        <div><span style="color:#64748b; display:block; font-size:11px;">Скидка тарифа</span><strong>@EffectiveDiscountPercent.ToString("0.##")%</strong></div>
+                        <div><span style="color:#64748b; display:block; font-size:11px;">К оплате / резерву</span><strong style="color:#1d4ed8; font-size:15px;">@EstimatedTotal.ToString("N2", RussianCulture) $</strong></div>
+                    </div>
+
+                    @if (HasInsufficientFunds)
+                    {
+                        var shortfall = Math.Ceiling((EstimatedTotal - (Wallet?.Balance ?? 0m)) * 100m) / 100m;
+                        <div class="billing-message" role="alert" style="margin-top: 12px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                            <span>
+                                Недостаточно средств для немедленной оплаты: не хватает <strong>@shortfall.ToString("N2", RussianCulture) $</strong>
+                                (баланс @((Wallet?.Balance ?? 0m).ToString("N2", RussianCulture)) $).
+                            </span>
+                            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                                <button type="button" class="primary-button" @onclick="() => QuickTopUpAsync(shortfall)" disabled="@IsBusy">
+                                    + Быстро пополнить на @shortfall.ToString("N2", RussianCulture) $
+                                </button>
+                                <a href="/wallet" class="action-button">Открыть кошелёк →</a>
+                            </div>
+                        </div>
+                    }
+
+                    @if (ValidationMessage is not null)
+                    {
+                        <div class="billing-message @(ValidationPassed ? "success" : string.Empty)" role="@(ValidationPassed ? "status" : "alert")" style="margin-top: 12px;">
+                            @ValidationMessage
+                        </div>
+                    }
+
+                    @if (Alternatives.Count > 0)
+                    {
+                        <div style="margin-top: 12px;">
+                            <strong style="font-size:12px; display:block; margin-bottom:6px;">Доступные альтернативные окна:</strong>
+                            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                                @foreach (var alt in Alternatives)
+                                {
+                                    <button type="button" class="action-button" @onclick="() => ApplyAlternative(alt)">
+                                        @alt.StartAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm") — @alt.EndAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="form-actions" style="flex-wrap: wrap;">
                     <a href="/schedules" class="cancel-button">Отмена</a>
-                    <button type="submit" class="submit-button" disabled="@IsBusy">
-                        @(IsBusy ? "Проверка…" : "Создать черновик")
+                    <button type="button" class="action-button" @onclick="() => SubmitAsync(publishImmediately: false)" disabled="@(IsBusy || ReadyVideos.Count == 0)">
+                        Сохранить как черновик
+                    </button>
+                    <button type="submit" class="submit-button" disabled="@(IsBusy || ReadyVideos.Count == 0 || HasInsufficientFunds)">
+                        @(IsBusy
+                            ? "Обработка…"
+                            : EstimatedTotal > 0
+                                ? $"Оплатить и опубликовать ({EstimatedTotal.ToString("N2", RussianCulture)} $)"
+                                : "Опубликовать бесплатно")
                     </button>
                 </div>
             </form>
@@ -104,6 +230,9 @@
 </div>
 
 @code {
+    private static readonly System.Globalization.CultureInfo RussianCulture =
+        System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+
     private static readonly (string Value, string Label)[] Days =
     [
         ("Monday", "Пн"), ("Tuesday", "Вт"), ("Wednesday", "Ср"),
@@ -113,19 +242,90 @@
     private IReadOnlyList<Billboard.Application.Contracts.VideoDto> Videos { get; set; } = [];
     private IReadOnlyList<Billboard.Application.Contracts.BillboardDto> Billboards { get; set; } = [];
     private IReadOnlyList<Billboard.Application.Contracts.BillboardGroupDto> Groups { get; set; } = [];
+    private Billboard.Application.Contracts.WalletDto? Wallet { get; set; }
+    private Billboard.Application.Contracts.TariffDto? CurrentTariff { get; set; }
+    private IReadOnlyList<Billboard.Application.Contracts.AlternativeWindowDto> Alternatives { get; set; } = [];
     private HashSet<string> SelectedDays { get; } = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
     private string SelectedVideoId { get; set; } = string.Empty;
     private string SelectedTargetId { get; set; } = string.Empty;
     private string TargetType { get; set; } = "device";
     private DateOnly StartDate { get; set; } = DateOnly.FromDateTime(DateTime.Today);
-    private DateOnly EndDate { get; set; } = DateOnly.FromDateTime(DateTime.Today.AddDays(7));
+    private DateOnly EndDate { get; set; } = DateOnly.FromDateTime(DateTime.Today.AddDays(1));
     private TimeOnly StartTime { get; set; } = new(0, 0);
     private TimeOnly EndTime { get; set; } = new(23, 59);
-    private int MinimumPlaysPerHour { get; set; } = 1;
+    private int MinimumPlaysPerHour { get; set; } = 4;
     private string? ErrorMessage { get; set; }
-    private Billboard.Application.Contracts.QuoteDto? Quote { get; set; }
+    private string? SuccessMessage { get; set; }
+    private string? ValidationMessage { get; set; }
+    private bool ValidationPassed { get; set; }
+    private Billboard.Application.Contracts.QuoteDto? ServerQuote { get; set; }
     private bool IsLoading { get; set; } = true;
     private bool IsBusy { get; set; }
+
+    private IReadOnlyList<Billboard.Application.Contracts.VideoDto> ReadyVideos =>
+        Videos.Where(v => v.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private Billboard.Application.Contracts.BillboardDto? SelectedBillboard =>
+        TargetType == "device" && Guid.TryParse(SelectedTargetId, out var id)
+            ? Billboards.FirstOrDefault(b => b.Id == id)
+            : null;
+
+    private Billboard.Application.Contracts.BillboardGroupDto? SelectedGroup =>
+        TargetType == "group" && Guid.TryParse(SelectedTargetId, out var id)
+            ? Groups.FirstOrDefault(g => g.Id == id)
+            : null;
+
+    private decimal EffectiveDiscountPercent
+    {
+        get
+        {
+            if (TargetType == "group" && SelectedGroup is { Billboards.Count: > 1 })
+                return CurrentTariff?.MultiBillboardDiscountPercent ?? 0m;
+            return 0m;
+        }
+    }
+
+    private (decimal Hours, int Plays, decimal Total) ComputeEstimate()
+    {
+        if (ServerQuote is not null && TargetType == "device")
+            return (ServerQuote.BillableHours, ServerQuote.ExpectedPlays, ServerQuote.TotalAmount);
+
+        if (SelectedDays.Count == 0 || EndDate < StartDate || StartTime == EndTime || MinimumPlaysPerHour <= 0)
+            return (0m, 0, 0m);
+
+        if (!WeekMask.TryParse(SelectedDays.ToArray(), out var mask))
+            return (0m, 0, 0m);
+
+        if (TargetType == "device")
+        {
+            if (SelectedBillboard is not { } bb) return (0m, 0, 0m);
+            var tz = TimeZones.Resolve(bb.TimeZoneId);
+            var (startAt, endAt) = BuildWindowOffsets(StartDate, EndDate, tz);
+            var q = QuoteCalculator.Calculate(startAt, endAt, mask, StartTime, EndTime, MinimumPlaysPerHour, bb.PricePerPlay, 0m, tz);
+            return (q.BillableHours, q.ExpectedPlays, q.TotalAmount);
+        }
+
+        if (SelectedGroup is not { Billboards.Count: > 0 } grp) return (0m, 0, 0m);
+        var discount = grp.Billboards.Count > 1 ? (CurrentTariff?.MultiBillboardDiscountPercent ?? 0m) : 0m;
+        decimal hours = 0m, total = 0m;
+        int plays = 0;
+        var utcStart = new DateTimeOffset(StartDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var utcEnd = new DateTimeOffset(EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        foreach (var bb in grp.Billboards)
+        {
+            var tz = TimeZones.Resolve(bb.TimeZoneId);
+            var q = QuoteCalculator.Calculate(utcStart, utcEnd, mask, StartTime, EndTime, MinimumPlaysPerHour, bb.PricePerPlay, discount, tz);
+            hours += q.BillableHours;
+            plays += q.ExpectedPlays;
+            total += q.TotalAmount;
+        }
+        return (hours, plays, total);
+    }
+
+    private decimal EstimatedHours => ComputeEstimate().Hours;
+    private int EstimatedPlays => ComputeEstimate().Plays;
+    private decimal EstimatedTotal => ComputeEstimate().Total;
+    private bool HasInsufficientFunds => Wallet is not null && EstimatedTotal > Wallet.Balance;
 
     protected override async Task OnInitializedAsync()
     {
@@ -133,12 +333,16 @@
         {
             var videosTask = Api.GetListAsync<Billboard.Application.Contracts.VideoDto>("api/v1/videos?all=false");
             var billboardsTask = Api.GetListAsync<Billboard.Application.Contracts.BillboardDto>("api/v1/billboards");
-            var groupsTask = Api.GetListAsync<Billboard.Application.Contracts.BillboardGroupDto>("api/v1/billboard-groups?mine=true");
-            await Task.WhenAll(videosTask, billboardsTask, groupsTask);
+            var groupsTask = Api.GetListAsync<Billboard.Application.Contracts.BillboardGroupDto>("api/v1/billboard-groups");
+            var walletTask = Api.GetAsync<Billboard.Application.Contracts.WalletDto>("api/v1/billing/wallet");
+            var tariffTask = Api.GetAsync<Billboard.Application.Contracts.TariffDto>("api/v1/tariffs/current");
+            await Task.WhenAll(videosTask, billboardsTask, groupsTask, walletTask, tariffTask);
             Videos = await videosTask;
             Billboards = await billboardsTask;
             Groups = await groupsTask;
-            SelectedVideoId = Videos.FirstOrDefault(video => video.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase))?.Id.ToString() ?? string.Empty;
+            Wallet = await walletTask;
+            CurrentTariff = await tariffTask;
+            SelectedVideoId = ReadyVideos.FirstOrDefault()?.Id.ToString() ?? string.Empty;
             SelectedTargetId = Billboards.FirstOrDefault()?.Id.ToString() ?? string.Empty;
         }
         catch (BillboardApiException exception)
@@ -155,101 +359,42 @@
         }
     }
 
-    private void OnTargetTypeChanged() =>
+    private void OnTargetTypeChanged()
+    {
         SelectedTargetId = TargetType == "device"
             ? Billboards.FirstOrDefault()?.Id.ToString() ?? string.Empty
             : Groups.FirstOrDefault()?.Id.ToString() ?? string.Empty;
+        ClearValidation();
+    }
+
+    private void ClearValidation()
+    {
+        ServerQuote = null;
+        ValidationMessage = null;
+        Alternatives = [];
+    }
 
     private void ToggleDay(string day)
     {
         if (!SelectedDays.Add(day))
             SelectedDays.Remove(day);
+        ClearValidation();
     }
 
-    private async Task CreatePlacementAsync()
+    private async Task QuickTopUpAsync(decimal shortfall)
     {
-        ErrorMessage = null;
-        Quote = null;
-        if (!Guid.TryParse(SelectedVideoId, out var videoId) ||
-            !Guid.TryParse(SelectedTargetId, out var targetId) ||
-            SelectedDays.Count == 0 ||
-            EndDate < StartDate ||
-            EndTime <= StartTime)
-        {
-            ErrorMessage = "Проверьте выбранное видео, назначение, даты, время и дни недели.";
-            return;
-        }
-
+        if (shortfall <= 0) return;
         IsBusy = true;
+        ErrorMessage = null;
+        SuccessMessage = null;
         try
         {
-            if (TargetType == "device")
-            {
-                var request = new Billboard.Application.Contracts.PlacementUpsertRequest(
-                    videoId,
-                    targetId,
-                    ToLocalDateTime(StartDate),
-                    ToLocalDateTime(EndDate.AddDays(1)),
-                    SelectedDays.Order().ToArray(),
-                    StartTime,
-                    EndTime,
-                    MinimumPlaysPerHour);
-                var validation = await Api.PostAsync<Billboard.Application.Contracts.PlacementValidationResultDto>(
-                    "api/v1/placements/validate",
-                    request);
-                if (!validation.Available)
-                {
-                    ErrorMessage = validation.Conflicts.FirstOrDefault()?.Message
-                        ?? "Выбранный временной интервал недоступен.";
-                    return;
-                }
-
-                Quote = validation.Quote;
-                await Api.PostAsync<Billboard.Application.Contracts.PlacementDto>("api/v1/placements", request);
-            }
-            else
-            {
-                var group = Groups.First(item => item.Id == targetId);
-                if (group.Billboards.Count == 0)
-                {
-                    ErrorMessage = "В выбранной группе нет билбордов.";
-                    return;
-                }
-
-                var template = new Billboard.Application.Contracts.PlacementGroupTemplateDto(
-                    videoId,
-                    StartDate,
-                    EndDate,
-                    SelectedDays.Order().ToArray(),
-                    StartTime,
-                    EndTime,
-                    MinimumPlaysPerHour);
-                var request = new Billboard.Application.Contracts.PlacementGroupRequestDto(
-                    group.Billboards.Select(device => device.Id).ToArray(),
-                    template);
-                var validation = await Api.PostAsync<Billboard.Application.Contracts.GroupScheduleValidationDto>(
-                    "api/v1/placement-groups/validate",
-                    request);
-                if (!validation.CanPublish)
-                {
-                    ErrorMessage = validation.Results
-                        .SelectMany(item => item.Conflicts)
-                        .FirstOrDefault()?.Message
-                        ?? "Выбранный интервал недоступен на всех устройствах группы.";
-                    return;
-                }
-
-                var result = await Api.PostAsync<Billboard.Application.Contracts.GroupPlacementOperationDto>(
-                    "api/v1/placement-groups/drafts",
-                    request);
-                if (!result.Success)
-                {
-                    ErrorMessage = result.Message ?? result.ErrorCode ?? "Не удалось создать групповые черновики.";
-                    return;
-                }
-            }
-
-            Navigation.NavigateTo("/schedules");
+            var amount = Math.Min(100_000m, Math.Ceiling(shortfall));
+            await Api.PostAsync<Billboard.Application.Contracts.WalletTransactionDto>(
+                "api/v1/billing/top-ups",
+                new Billboard.Application.Contracts.TopUpRequest(amount, Guid.NewGuid().ToString("N")));
+            Wallet = await Api.GetAsync<Billboard.Application.Contracts.WalletDto>("api/v1/billing/wallet");
+            SuccessMessage = $"Баланс пополнен на {amount.ToString("N2", RussianCulture)} $. Теперь можно оплатить и опубликовать расписание.";
         }
         catch (BillboardApiException exception)
         {
@@ -265,6 +410,243 @@
         }
     }
 
-    private static DateTimeOffset ToLocalDateTime(DateOnly date) =>
-        new(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
+    private async Task ValidateAvailabilityAsync()
+    {
+        ErrorMessage = null;
+        ValidationMessage = null;
+        Alternatives = [];
+        ServerQuote = null;
+
+        if (!ValidateBasicInputs(out var videoId, out var targetId))
+            return;
+
+        IsBusy = true;
+        try
+        {
+            if (TargetType == "device")
+            {
+                var request = BuildDeviceRequest(videoId, targetId);
+                var validation = await Api.PostAsync<Billboard.Application.Contracts.PlacementValidationResultDto>(
+                    "api/v1/placements/validate", request);
+                ServerQuote = validation.Quote;
+                ValidationPassed = validation.Available;
+                Alternatives = validation.Alternatives;
+                ValidationMessage = validation.Available
+                    ? $"Время свободно! Стоимость по расчёту сервера: {validation.Quote?.TotalAmount.ToString("N2", RussianCulture)} $ ({validation.Quote?.ExpectedPlays} показов)."
+                    : validation.Conflicts.FirstOrDefault()?.Message ?? "Выбранный временной интервал занят.";
+            }
+            else
+            {
+                var request = BuildGroupRequest(videoId, targetId);
+                if (request is null) return;
+                var validation = await Api.PostAsync<Billboard.Application.Contracts.GroupScheduleValidationDto>(
+                    "api/v1/placement-groups/validate", request);
+                ValidationPassed = validation.CanPublish;
+                ValidationMessage = validation.CanPublish
+                    ? $"Все {validation.AvailableBillboardCount} билборд(ов) группы свободны для этого расписания!"
+                    : validation.Results.SelectMany(r => r.Conflicts).FirstOrDefault()?.Message
+                      ?? $"Свободно {validation.AvailableBillboardCount} из {validation.RequestedBillboardCount} билбордов.";
+            }
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ApplyAlternative(Billboard.Application.Contracts.AlternativeWindowDto alt)
+    {
+        var tz = SelectedBillboard is not null ? TimeZones.Resolve(SelectedBillboard.TimeZoneId) : TimeZoneInfo.Utc;
+        var localStart = TimeZoneInfo.ConvertTime(alt.StartAt, tz);
+        var localEnd = TimeZoneInfo.ConvertTime(alt.EndAt, tz);
+        StartDate = DateOnly.FromDateTime(localStart.Date);
+        EndDate = DateOnly.FromDateTime(localEnd.Date > localStart.Date ? localEnd.Date.AddDays(-1) : localEnd.Date);
+        ClearValidation();
+    }
+
+    private async Task SubmitAsync(bool publishImmediately)
+    {
+        ErrorMessage = null;
+        SuccessMessage = null;
+        Alternatives = [];
+
+        if (!ValidateBasicInputs(out var videoId, out var targetId))
+            return;
+
+        IsBusy = true;
+        try
+        {
+            if (TargetType == "device")
+            {
+                var request = BuildDeviceRequest(videoId, targetId);
+                var validation = await Api.PostAsync<Billboard.Application.Contracts.PlacementValidationResultDto>(
+                    "api/v1/placements/validate", request);
+                ServerQuote = validation.Quote;
+                if (!validation.Available)
+                {
+                    Alternatives = validation.Alternatives;
+                    ErrorMessage = validation.Conflicts.FirstOrDefault()?.Message
+                        ?? "Выбранный временной интервал недоступен.";
+                    return;
+                }
+
+                var created = await Api.PostAsync<Billboard.Application.Contracts.PlacementDto>("api/v1/placements", request);
+                if (publishImmediately)
+                {
+                    await Api.PostAsync<Billboard.Application.Contracts.PublishPlacementResultDto>(
+                        $"api/v1/placements/{created.Id}/publish?billboardCount=1",
+                        new { });
+                }
+            }
+            else
+            {
+                var request = BuildGroupRequest(videoId, targetId);
+                if (request is null) return;
+
+                var validation = await Api.PostAsync<Billboard.Application.Contracts.GroupScheduleValidationDto>(
+                    "api/v1/placement-groups/validate", request);
+                if (!validation.CanPublish)
+                {
+                    ErrorMessage = validation.Results
+                        .SelectMany(item => item.Conflicts)
+                        .FirstOrDefault()?.Message
+                        ?? "Выбранный интервал недоступен на всех устройствах группы.";
+                    return;
+                }
+
+                var result = await Api.PostAsync<Billboard.Application.Contracts.GroupPlacementOperationDto>(
+                    "api/v1/placement-groups/drafts", request);
+                if (!result.Success)
+                {
+                    ErrorMessage = result.Message ?? result.ErrorCode ?? "Не удалось создать групповое размещение.";
+                    return;
+                }
+
+                if (publishImmediately)
+                {
+                    var count = result.Placements.Count;
+                    foreach (var p in result.Placements)
+                    {
+                        await Api.PostAsync<Billboard.Application.Contracts.PublishPlacementResultDto>(
+                            $"api/v1/placements/{p.Id}/publish?billboardCount={count}",
+                            new { });
+                    }
+                }
+            }
+
+            Navigation.NavigateTo("/schedules");
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+            Wallet = await TryReloadWalletAsync();
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task<Billboard.Application.Contracts.WalletDto?> TryReloadWalletAsync()
+    {
+        try { return await Api.GetAsync<Billboard.Application.Contracts.WalletDto>("api/v1/billing/wallet"); }
+        catch { return Wallet; }
+    }
+
+    private bool ValidateBasicInputs(out Guid videoId, out Guid targetId)
+    {
+        videoId = Guid.Empty;
+        targetId = Guid.Empty;
+        if (!Guid.TryParse(SelectedVideoId, out videoId))
+        {
+            ErrorMessage = "Выберите готовый видеоролик.";
+            return false;
+        }
+        if (!Guid.TryParse(SelectedTargetId, out targetId))
+        {
+            ErrorMessage = "Выберите билборд или группу устройств.";
+            return false;
+        }
+        if (SelectedDays.Count == 0)
+        {
+            ErrorMessage = "Выберите хотя бы один день недели.";
+            return false;
+        }
+        if (EndDate < StartDate)
+        {
+            ErrorMessage = "Дата окончания должна быть не раньше даты начала.";
+            return false;
+        }
+        if (StartTime == EndTime)
+        {
+            ErrorMessage = "Время начала и время окончания не должны совпадать.";
+            return false;
+        }
+        if (MinimumPlaysPerHour is < 1 or > 600)
+        {
+            ErrorMessage = "Укажите частоту от 1 до 600 показов в час.";
+            return false;
+        }
+        return true;
+    }
+
+    private Billboard.Application.Contracts.PlacementUpsertRequest BuildDeviceRequest(Guid videoId, Guid billboardId)
+    {
+        var bb = Billboards.FirstOrDefault(b => b.Id == billboardId);
+        var tz = bb is not null ? TimeZones.Resolve(bb.TimeZoneId) : TimeZoneInfo.Utc;
+        var (startAt, endAt) = BuildWindowOffsets(StartDate, EndDate, tz);
+        return new Billboard.Application.Contracts.PlacementUpsertRequest(
+            videoId,
+            billboardId,
+            startAt,
+            endAt,
+            SelectedDays.Order().ToArray(),
+            StartTime,
+            EndTime,
+            MinimumPlaysPerHour);
+    }
+
+    private Billboard.Application.Contracts.PlacementGroupRequestDto? BuildGroupRequest(Guid videoId, Guid groupId)
+    {
+        var group = Groups.FirstOrDefault(item => item.Id == groupId);
+        if (group is null || group.Billboards.Count == 0)
+        {
+            ErrorMessage = "В выбранной группе нет билбордов.";
+            return null;
+        }
+
+        var template = new Billboard.Application.Contracts.PlacementGroupTemplateDto(
+            videoId,
+            StartDate,
+            EndDate,
+            SelectedDays.Order().ToArray(),
+            StartTime,
+            EndTime,
+            MinimumPlaysPerHour);
+
+        return new Billboard.Application.Contracts.PlacementGroupRequestDto(
+            group.Billboards.Select(device => device.Id).ToArray(),
+            template);
+    }
+
+    private static (DateTimeOffset StartAt, DateTimeOffset EndAt) BuildWindowOffsets(DateOnly startDate, DateOnly endDate, TimeZoneInfo tz)
+    {
+        var startUnspecified = startDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        var endUnspecified = endDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        var startAt = new DateTimeOffset(startUnspecified, tz.GetUtcOffset(startUnspecified));
+        var endAt = new DateTimeOffset(endUnspecified, tz.GetUtcOffset(endUnspecified));
+        return (startAt, endAt);
+    }
 }

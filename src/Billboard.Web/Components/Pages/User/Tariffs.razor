@@ -47,7 +47,7 @@
                         }
                     </div>
                     <div class="tariff-price">
-                        <strong>@(tariff.MonthlyPrice == 0 ? "Бесплатно" : $"{tariff.MonthlyPrice.ToString("N0", RussianCulture)} $")</strong>
+                        <strong>@(tariff.MonthlyPrice == 0 ? "Бесплатно" : $"{FormatMoney(tariff.MonthlyPrice)} $")</strong>
                         @if (tariff.MonthlyPrice > 0)
                         {
                             <span>/ месяц</span>
@@ -63,10 +63,18 @@
                     {
                         <button class="billing-button secondary" disabled>Текущий тариф</button>
                     }
+                    else if (Wallet is not null && tariff.MonthlyPrice > Wallet.Balance)
+                    {
+                        var shortfall = tariff.MonthlyPrice - Wallet.Balance;
+                        <div style="display:flex; flex-direction:column; gap:8px;">
+                            <small style="color:#b91c1c; font-size:11px;">Недостаточно средств: не хватает @shortfall.ToString("N2", RussianCulture) $</small>
+                            <a class="billing-button" href="/wallet">Пополнить баланс →</a>
+                        </div>
+                    }
                     else
                     {
                         <button class="billing-button" @onclick="() => SubscribeAsync(tariff)" disabled="@IsBusy">
-                            Подключить тариф
+                            @(tariff.MonthlyPrice == 0 ? "Перейти на бесплатный тариф" : $"Подключить за {FormatMoney(tariff.MonthlyPrice)} $")
                         </button>
                     }
                 </section>
@@ -124,7 +132,9 @@
                 "api/v1/billing/subscriptions",
                 new Billboard.Application.Contracts.SubscribeRequest(tariff.Id, Guid.NewGuid().ToString("N")));
             CurrentTariff = tariff;
-            Message = $"Тариф «{subscription.TariffName}» подключён до {subscription.EndAt.ToLocalTime():dd.MM.yyyy}.";
+            Wallet = await Api.GetAsync<Billboard.Application.Contracts.WalletDto>("api/v1/billing/wallet");
+            await Api.RefreshAccountAsync();
+            Message = $"Тариф «{subscription.TariffName}» подключён до {subscription.EndAt.ToLocalTime():dd.MM.yyyy}. Остаток баланса: {Wallet.Balance.ToString("N2", RussianCulture)} $.";
         }
         catch (BillboardApiException exception)
         {
@@ -144,11 +154,25 @@
     [
         $"До {tariff.MaxVideoCount} рекламных материалов",
         $"Максимальный размер файла: {FormatBytes(tariff.MaxVideoSizeBytes)}",
-        $"Длительность видео до {tariff.MaxVideoDurationSeconds / 60} мин",
+        $"Длительность видео: до {tariff.MaxVideoDurationSeconds} сек.",
+        $"Сжатие видео: {CompressionLabel(tariff.CompressionLevel)}",
         tariff.AdvancedStatistics ? "Расширенная статистика" : "Базовая статистика",
         tariff.PriorityProcessing ? "Приоритетная обработка" : "Стандартная обработка",
-        $"Скидка за несколько билбордов: {tariff.MultiBillboardDiscountPercent:N0}%"
+        $"Скидка за несколько билбордов: {tariff.MultiBillboardDiscountPercent:0.##}%"
     ];
+
+    private static string CompressionLabel(string level) => level switch
+    {
+        "None" => "без сжатия",
+        "Basic" => "базовое (до 720p)",
+        "Full" => "высокое качество (до 1080p)",
+        _ => level
+    };
+
+    private static string FormatMoney(decimal amount) =>
+        amount % 1m == 0m
+            ? amount.ToString("N0", RussianCulture)
+            : amount.ToString("N2", RussianCulture);
 
     private static string FormatBytes(long bytes) =>
         bytes >= 1024L * 1024 * 1024

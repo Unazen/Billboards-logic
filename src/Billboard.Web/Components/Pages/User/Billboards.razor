@@ -43,7 +43,7 @@
                                 <td><strong>@device.Name</strong><small>@device.Id</small></td>
                                 <td>@device.Address</td>
                                 <td><span class="client-status @(IsOnline(device.Status) ? "online" : "offline")"><i></i>@device.Status</span></td>
-                                <td><a class="client-table-link" href="/streams">Открыть просмотр →</a></td>
+                                <td><a class="client-table-link" href="@($"/streams?billboardId={device.Id}")">Открыть просмотр →</a></td>
                             </tr>
                         }
                     </tbody>

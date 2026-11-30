@@ -78,6 +78,11 @@ public sealed class SimulatorRunner
                     }
 
                     await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                    if (_time.GetUtcNow() - _lastManifestAttempt >=
+                        TimeSpan.FromSeconds(Math.Min(10, _options.ManifestRefreshSeconds)))
+                    {
+                        await RefreshManifestAsync(cancellationToken);
+                    }
                 }
                 else if (!item.IsActiveAt(_time.GetUtcNow()))
                 {
@@ -225,7 +230,8 @@ public sealed class SimulatorRunner
         Log($"[PLAY] {item.FileName} ({item.DurationSeconds} с), placement {item.PlacementId}.");
 
         var speed = Math.Max(0.001, _options.PlaybackSpeed);
-        var delay = TimeSpan.FromSeconds(item.DurationSeconds / speed);
+        var durationSeconds = item.DurationSeconds > 0 ? item.DurationSeconds : 1;
+        var delay = TimeSpan.FromSeconds(durationSeconds / speed);
         if (delay > TimeSpan.Zero)
         {
             await Task.Delay(delay, cancellationToken);
@@ -348,25 +354,33 @@ public sealed class SimulatorRunner
 
     private async Task SendCacheReportAsync(PlaybackManifest manifest, CancellationToken cancellationToken)
     {
+        var items = manifest.Items
+            .GroupBy(item => item.VideoId)
+            .Select(group =>
+            {
+                var videoId = group.Key;
+                var entry = _cache.TryGetEntry(videoId);
+                return new CacheReportItem
+                {
+                    VideoId = videoId,
+                    SizeBytes = entry?.SizeBytes ?? 0,
+                    ChecksumSha256 = entry?.ChecksumSha256,
+                    State = entry is null ? CacheItemState.Missing : CacheItemState.Ready,
+                };
+            })
+            .ToArray();
+
+        // API требует минимум 1 элемент в cache-reports; при пустом manifest отчёт не отправляем.
+        if (items.Length == 0)
+        {
+            return;
+        }
+
         var report = new CacheReport
         {
             BillboardId = _options.BillboardId,
             ReportedAt = _time.GetUtcNow(),
-            Items = manifest.Items
-                .GroupBy(item => item.VideoId)
-                .Select(group =>
-                {
-                    var videoId = group.Key;
-                    var entry = _cache.TryGetEntry(videoId);
-                    return new CacheReportItem
-                    {
-                        VideoId = videoId,
-                        SizeBytes = entry?.SizeBytes ?? 0,
-                        ChecksumSha256 = entry?.ChecksumSha256,
-                        State = entry is null ? CacheItemState.Missing : CacheItemState.Ready,
-                    };
-                })
-                .ToArray(),
+            Items = items,
         };
 
         try

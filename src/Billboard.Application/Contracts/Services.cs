@@ -9,6 +9,7 @@ public interface ITariffService
     Task<IReadOnlyList<TariffDto>> ListAsync(bool onlyActive, CancellationToken ct = default);
     Task<TariffDto> CreateAsync(TariffUpsertRequest request, CancellationToken ct = default);
     Task<TariffDto> UpdateAsync(Guid id, TariffUpsertRequest request, CancellationToken ct = default);
+    Task DeleteAsync(Guid id, CancellationToken ct = default);
 }
 
 public interface IVideoService
@@ -27,6 +28,9 @@ public interface IVideoService
 
     /// <summary>Для manifest устройства: файл (предпочтительно сжатый вариант) и ссылка на него.</summary>
     Task<VideoSourceDto> GetPlaybackSourceAsync(Guid videoId, CancellationToken ct = default);
+
+    /// <summary>Открывает поток видеофайла из хранилища (сжатый вариант при preferVariant=true, иначе оригинал).</summary>
+    Task<VideoStreamDto> OpenPlaybackStreamAsync(Guid videoId, bool preferVariant = true, CancellationToken ct = default);
 }
 
 public interface IWalletService
@@ -103,6 +107,9 @@ public interface IPlacementService
 
     /// <summary>Отменяет размещение и возвращает неиспользованный резерв.</summary>
     Task<PlacementDto> CancelAsync(Guid userId, Guid id, CancellationToken ct = default);
+
+    /// <summary>Удаляет неактивное размещение (черновик, ожидающее оплаты, отменённое или завершённое).</summary>
+    Task DeleteAsync(Guid userId, bool isAdmin, Guid id, CancellationToken ct = default);
 }
 
 /// <summary>Серверная часть API симулятора: манифест, отчёт о кэше, конфигурация.</summary>
@@ -125,6 +132,12 @@ public interface IPlacementGroupService
     Task<GroupPlacementOperationDto> CreateDraftsAsync(Guid userId, PlacementGroupRequestDto request, CancellationToken ct = default);
 }
 
+public interface IDeviceTokenProtector
+{
+    string Protect(string plainToken);
+    string? TryUnprotect(string? protectedToken);
+}
+
 public interface IBillboardService
 {
     /// <summary>Каталог устройств. ownerUserId != null — только «мои»: владение или действующее размещение.</summary>
@@ -133,7 +146,10 @@ public interface IBillboardService
     Task<BillboardCreatedDto> CreateAsync(BillboardUpsertRequest request, CancellationToken ct = default);
     Task<BillboardDto> UpdateAsync(Guid id, BillboardUpsertRequest request, CancellationToken ct = default);
     Task<BillboardDto> DisableAsync(Guid id, CancellationToken ct = default);
+    Task<BillboardDto> EnableAsync(Guid id, CancellationToken ct = default);
+    Task DeleteAsync(Guid id, CancellationToken ct = default);
     Task<BillboardCreatedDto> RotateDeviceTokenAsync(Guid id, CancellationToken ct = default);
+    Task<BillboardConnectionDto> GetConnectionInfoAsync(Guid id, string apiBaseUrl, CancellationToken ct = default);
     Task HeartbeatAsync(Guid billboardId, HeartbeatRequest request, CancellationToken ct = default);
 }
 

@@ -56,7 +56,7 @@
                         <option value="">Все операции</option>
                         @foreach (var type in TransactionTypes)
                         {
-                            <option value="@type">@type</option>
+                            <option value="@type">@FormatType(type)</option>
                         }
                     </select>
                 </label>
@@ -79,12 +79,13 @@
                         <tbody>
                             @foreach (var transaction in FilteredTransactions)
                             {
+                                var incoming = IsIncoming(transaction.Type);
                                 <tr @key="transaction.Id">
                                     <td>@transaction.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
-                                    <td><span class="payment-type">@transaction.Type</span></td>
+                                    <td><span class="payment-type @(incoming ? "incoming" : "outgoing")">@FormatType(transaction.Type)</span></td>
                                     <td>@transaction.Description</td>
-                                    <td class="@(transaction.Amount >= 0 ? "amount-positive" : "amount-negative")">
-                                        @(transaction.Amount > 0 ? "+" : string.Empty)@transaction.Amount.ToString("N2", RussianCulture) $
+                                    <td class="@(incoming ? "amount-positive" : "amount-negative")">
+                                        @(incoming ? "+" : "−")@Math.Abs(transaction.Amount).ToString("N2", RussianCulture) $
                                     </td>
                                     <td>@transaction.BalanceAfter.ToString("N2", RussianCulture) $</td>
                                 </tr>
@@ -109,8 +110,32 @@
     private IReadOnlyList<Billboard.Application.Contracts.WalletTransactionDto> FilteredTransactions => Transactions
         .Where(transaction => string.IsNullOrEmpty(SelectedType) || transaction.Type == SelectedType)
         .ToList();
-    private decimal TotalIncoming => Transactions.Where(transaction => transaction.Amount > 0).Sum(transaction => transaction.Amount);
-    private decimal TotalOutgoing => -Transactions.Where(transaction => transaction.Amount < 0).Sum(transaction => transaction.Amount);
+    private decimal TotalIncoming => Transactions
+        .Where(t => t.Type.Equals("TopUp", StringComparison.OrdinalIgnoreCase)
+                    || t.Type.Equals("Refund", StringComparison.OrdinalIgnoreCase)
+                    || t.Type.Equals("OwnerCredit", StringComparison.OrdinalIgnoreCase))
+        .Sum(t => Math.Abs(t.Amount));
+    private decimal TotalOutgoing => Transactions
+        .Where(t => t.Type.Equals("Charge", StringComparison.OrdinalIgnoreCase)
+                    || t.Type.Equals("Reservation", StringComparison.OrdinalIgnoreCase))
+        .Sum(t => Math.Abs(t.Amount));
+
+    private static bool IsIncoming(string type) =>
+        type.Equals("TopUp", StringComparison.OrdinalIgnoreCase)
+        || type.Equals("Release", StringComparison.OrdinalIgnoreCase)
+        || type.Equals("Refund", StringComparison.OrdinalIgnoreCase)
+        || type.Equals("OwnerCredit", StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatType(string type) => type switch
+    {
+        "TopUp" => "Пополнение",
+        "Reservation" => "Резерв бюджета",
+        "Charge" => "Списание",
+        "Release" => "Возврат резерва",
+        "Refund" => "Возврат",
+        "OwnerCredit" => "Начисление владельцу",
+        _ => type
+    };
 
     protected override async Task OnInitializedAsync()
     {

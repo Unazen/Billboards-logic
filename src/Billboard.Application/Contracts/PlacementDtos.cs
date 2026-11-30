@@ -50,3 +50,7 @@ public record PlacementConflictDto(Guid BillboardId, string Reason, string? Mess
 public record AlternativeWindowDto(DateTimeOffset StartAt, DateTimeOffset EndAt);
 
 public record PublishPlacementResultDto(Guid PlacementId, string Status, decimal ReservedAmount, QuoteDto Quote);
+
+public record AddPlacementBudgetRequest(
+    [Range(0.01, 100000)] decimal Amount,
+    [Required, StringLength(100)] string IdempotencyKey);

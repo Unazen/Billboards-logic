@@ -1,5 +1,7 @@
 @page "/schedules/edit/{Id:guid}"
 
+@using Billboard.Application.Scheduling
+
 @inject BillboardApiClient Api
 @inject NavigationManager Navigation
 
@@ -21,7 +23,7 @@
     else
     {
         <div class="page-heading">
-            <div><h1>Редактирование размещения</h1><p>Изменение параметров рекламной трансляции</p></div>
+            <div><h1>Редактирование размещения</h1><p>Изменение параметров черновика или размещения, ожидающего оплаты</p></div>
             <a href="/schedules" class="back-button">← Назад к расписаниям</a>
         </div>
 
@@ -32,13 +34,14 @@
 
         <section class="form-section">
             <h2>Параметры размещения</h2>
-            <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <form @onsubmit="() => SaveAsync(publishAfterSave: false)" @onsubmit:preventDefault>
                 <div class="form-group">
                     <label for="video">Видеоролик</label>
                     <select id="video" @bind="VideoId" required>
                         @foreach (var video in Videos)
                         {
-                            <option value="@video.Id">@video.FileName (@video.Status)</option>
+                            var duration = video.DurationSeconds is > 0 ? $"{video.DurationSeconds:0.##} сек." : "длительность неизвестна";
+                            <option value="@video.Id">@video.FileName (@duration · @video.Status)</option>
                         }
                     </select>
                 </div>
@@ -47,7 +50,7 @@
                     <select id="billboard" @bind="BillboardId" required>
                         @foreach (var billboard in Billboards)
                         {
-                            <option value="@billboard.Id">@billboard.Name — @billboard.Address</option>
+                            <option value="@billboard.Id">@billboard.Name — @billboard.Address ($@billboard.PricePerPlay.ToString("0.00##")/показ)</option>
                         }
                     </select>
                 </div>
@@ -63,10 +66,12 @@
                 </div>
                 <div class="form-group">
                     <label>Дни недели</label>
-                    <div class="day-selector">
+                    <div class="day-selector" style="display:flex; flex-wrap:wrap; gap:12px;">
                         @foreach (var day in Days)
                         {
-                            <label><input type="checkbox" checked="@SelectedDays.Contains(day.Value)" @onchange="() => ToggleDay(day.Value)" /> @day.Label</label>
+                            <label style="display:inline-flex; align-items:center; gap:6px; font-weight:500; cursor:pointer;">
+                                <input type="checkbox" style="width:auto;" checked="@SelectedDays.Contains(day.Value)" @onchange="() => ToggleDay(day.Value)" /> @day.Label
+                            </label>
                         }
                     </div>
                 </div>
@@ -74,7 +79,10 @@
 
                 <div class="form-actions">
                     <a href="/schedules" class="cancel-button">Отмена</a>
-                    <button type="submit" class="submit-button" disabled="@IsBusy">@(IsBusy ? "Сохранение…" : "Сохранить изменения")</button>
+                    <button type="submit" class="action-button" disabled="@IsBusy">@(IsBusy ? "Сохранение…" : "Сохранить черновик")</button>
+                    <button type="button" class="submit-button" @onclick="() => SaveAsync(publishAfterSave: true)" disabled="@IsBusy">
+                        @(IsBusy ? "Оплата…" : "Сохранить, оплатить и опубликовать")
+                    </button>
                 </div>
             </form>
         </section>
@@ -113,15 +121,20 @@
         {
             var placementTask = Api.GetAsync<Billboard.Application.Contracts.PlacementDto>($"api/v1/placements/{Id}");
             var videosTask = Api.GetListAsync<Billboard.Application.Contracts.VideoDto>("api/v1/videos?all=false");
-            var billboardsTask = Api.GetListAsync<Billboard.Application.Contracts.BillboardDto>("api/v1/billboards?mine=true");
+            var billboardsTask = Api.GetListAsync<Billboard.Application.Contracts.BillboardDto>("api/v1/billboards");
             await Task.WhenAll(placementTask, videosTask, billboardsTask);
             Placement = await placementTask;
             Videos = await videosTask;
             Billboards = await billboardsTask;
             VideoId = Placement.VideoAssetId;
             BillboardId = Placement.BillboardId;
-            StartDate = DateOnly.FromDateTime(Placement.StartAt.ToLocalTime().Date);
-            EndDate = DateOnly.FromDateTime(Placement.EndAt.ToLocalTime().Date.AddDays(-1));
+
+            var bb = Billboards.FirstOrDefault(b => b.Id == BillboardId);
+            var tz = bb is not null ? TimeZones.Resolve(bb.TimeZoneId) : TimeZoneInfo.Utc;
+            var localStart = TimeZoneInfo.ConvertTime(Placement.StartAt, tz);
+            var localEnd = TimeZoneInfo.ConvertTime(Placement.EndAt, tz);
+            StartDate = DateOnly.FromDateTime(localStart.Date);
+            EndDate = DateOnly.FromDateTime(localEnd.Date > localStart.Date ? localEnd.Date.AddDays(-1) : localEnd.Date);
             StartTime = Placement.StartTimeOfDay;
             EndTime = Placement.EndTimeOfDay;
             MinimumPlaysPerHour = Placement.MinimumPlaysPerHour;
@@ -149,9 +162,9 @@
             SelectedDays.Remove(day);
     }
 
-    private async Task SaveAsync()
+    private async Task SaveAsync(bool publishAfterSave)
     {
-        if (SelectedDays.Count == 0 || EndDate < StartDate || EndTime <= StartTime)
+        if (SelectedDays.Count == 0 || EndDate < StartDate || StartTime == EndTime)
         {
             ErrorMessage = "Проверьте даты, время и выбранные дни недели.";
             return;
@@ -161,16 +174,28 @@
         ErrorMessage = null;
         try
         {
+            var bb = Billboards.FirstOrDefault(b => b.Id == BillboardId);
+            var tz = bb is not null ? TimeZones.Resolve(bb.TimeZoneId) : TimeZoneInfo.Utc;
+            var startUnspecified = StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+            var endUnspecified = EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
             var request = new Billboard.Application.Contracts.PlacementUpsertRequest(
                 VideoId,
                 BillboardId,
-                ToLocalDateTime(StartDate),
-                ToLocalDateTime(EndDate.AddDays(1)),
+                new DateTimeOffset(startUnspecified, tz.GetUtcOffset(startUnspecified)),
+                new DateTimeOffset(endUnspecified, tz.GetUtcOffset(endUnspecified)),
                 SelectedDays.Order().ToArray(),
                 StartTime,
                 EndTime,
                 MinimumPlaysPerHour);
             await Api.PatchAsync<Billboard.Application.Contracts.PlacementDto>($"api/v1/placements/{Id}", request);
+
+            if (publishAfterSave)
+            {
+                await Api.PostAsync<Billboard.Application.Contracts.PublishPlacementResultDto>(
+                    $"api/v1/placements/{Id}/publish?billboardCount=1",
+                    new { });
+            }
+
             Navigation.NavigateTo("/schedules");
         }
         catch (BillboardApiException exception)
@@ -186,7 +211,4 @@
             IsBusy = false;
         }
     }
-
-    private static DateTimeOffset ToLocalDateTime(DateOnly date) =>
-        new(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
 }
