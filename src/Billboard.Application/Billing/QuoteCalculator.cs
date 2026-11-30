@@ -55,7 +55,7 @@ public static class QuoteCalculator
         var discount = Math.Clamp(discountPercent, 0m, 100m);
         var unit = Math.Round(pricePerPlay * (1m - discount / 100m), 4, MidpointRounding.AwayFromZero);
 
-        // Округляем вверх до копеек: резерв не должен быть меньше суммы списаний.
+        // Округляем вверх до центов (USD): резерв не должен быть меньше суммы списаний.
         var total = Math.Ceiling(plays * unit * 100m) / 100m;
         return new QuoteResult(hours, plays, unit, total);
     }

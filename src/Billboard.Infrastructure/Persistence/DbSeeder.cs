@@ -37,7 +37,18 @@ public static class DbSeeder
             await minio.EnsureBucketAsync(ct);
 
         await SeedTariffsAsync(db, ct);
+        await NormalizeWalletCurrenciesAsync(db, ct);
         await SeedRolesAndAdminAsync(sp, log);
+    }
+
+    private static async Task NormalizeWalletCurrenciesAsync(AppDbContext db, CancellationToken ct)
+    {
+        var nonUsd = await db.Wallets.Where(w => w.Currency != "USD").ToListAsync(ct);
+        if (nonUsd.Count == 0) return;
+
+        foreach (var wallet in nonUsd)
+            wallet.Currency = "USD";
+        await db.SaveChangesAsync(ct);
     }
 
     private static async Task SeedTariffsAsync(AppDbContext db, CancellationToken ct)

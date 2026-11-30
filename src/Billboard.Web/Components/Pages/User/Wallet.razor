@@ -35,9 +35,9 @@
                 <h2>Пополнить баланс</h2>
                 <p>Пополнение выполняется API в учебном режиме, без реального платёжного провайдера.</p>
                 <form @onsubmit="TopUpAsync" @onsubmit:preventDefault>
-                    <label for="top-up-amount">Сумма, $</label>
+                    <label for="top-up-amount">Сумма, USD ($)</label>
                     <input id="top-up-amount" type="number" min="0.01" max="100000" step="0.01" @bind="Amount" required disabled="@IsBusy" />
-                    <small>До 100 000 $</small>
+                    <small>До 100 000 $ (USD)</small>
                     @if (!string.IsNullOrWhiteSpace(Message))
                     {
                         <div class="wallet-message @(Succeeded ? "success" : "error")" role="status">@Message</div>
@@ -79,7 +79,7 @@
     private static readonly System.Globalization.CultureInfo RussianCulture =
         System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
 
-    private decimal Amount { get; set; } = 1_000m;
+    private decimal Amount { get; set; } = 100m;
     private string? Message { get; set; }
     private string? ErrorMessage { get; set; }
     private bool Succeeded { get; set; }
@@ -101,7 +101,7 @@
                 new Billboard.Application.Contracts.TopUpRequest(Amount, Guid.NewGuid().ToString("N")));
             Succeeded = true;
             Message = "Баланс успешно пополнен.";
-            Amount = 1_000m;
+            Amount = 100m;
             await LoadAsync();
         }
         catch (BillboardApiException exception)
