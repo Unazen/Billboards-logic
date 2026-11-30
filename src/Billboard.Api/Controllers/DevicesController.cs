@@ -1,17 +1,16 @@
 using Billboard.Api.Infrastructure;
 using Billboard.Application.Common;
 using Billboard.Application.Contracts;
+using Billboard.Infrastructure.Media;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Billboard.Api.Controllers;
 
 /// <summary>
 /// API симулятора билборда. Аутентификация — заголовок X-Device-Token.
 /// Устройство может обращаться только к собственному {id}.
-///
-/// Здесь — серверная часть: манифест (что скачивать), отчёт о кэше, конфигурация и приём
-/// событий показов. Сам симулятор (очередь, ротация, офлайн-режим) реализует участник 2.
 /// </summary>
 [ApiController]
 [Authorize(Policy = Policies.Device)]
@@ -19,7 +18,10 @@ namespace Billboard.Api.Controllers;
 public class DevicesController(
     IBillboardService billboards,
     IPlaybackService playback,
-    IDeviceService devices) : ApiControllerBase
+    IDeviceService devices,
+    IVideoService videos,
+    MediaTokenService mediaTokens,
+    IOptions<MediaOptions> mediaOptions) : ApiControllerBase
 {
     [HttpPost("heartbeat")]
     public async Task<IActionResult> Heartbeat(Guid id, [FromBody] HeartbeatRequest request, CancellationToken ct)
@@ -29,12 +31,30 @@ public class DevicesController(
         return NoContent();
     }
 
-    /// <summary>Список файлов, которые нужны устройству прямо сейчас, с временными ссылками.</summary>
+    /// <summary>Список файлов, которые нужны устройству прямо сейчас, с временными HTTP-ссылками.</summary>
     [HttpGet("manifest")]
     public async Task<ActionResult<DeviceManifestDto>> Manifest(Guid id, CancellationToken ct)
     {
         EnsureOwnDevice(id);
-        return Ok(await devices.GetManifestAsync(id, ct));
+        var manifest = await devices.GetManifestAsync(id, ct);
+        var ttl = TimeSpan.FromMinutes(Math.Max(1, mediaOptions.Value.DownloadUrlTtlMinutes));
+
+        // Если хранилище локальное (file:// внутри контейнера), отдаём временную HTTP-ссылку API,
+        // чтобы внешний симулятор мог скачать видео по сети без доступа к файловой системе контейнера.
+        var files = manifest.Files.Select(file => file.DownloadUrl.IsFile
+            ? file with { DownloadUrl = mediaTokens.BuildAbsoluteUrl(Request, file.VideoAssetId, preferVariant: true, ttl) }
+            : file).ToList();
+
+        return Ok(manifest with { Files = files });
+    }
+
+    /// <summary>Прямое скачивание видеофайла устройством (авторизация по X-Device-Token).</summary>
+    [HttpGet("media/{videoId:guid}")]
+    public async Task<IActionResult> DownloadMedia(Guid id, Guid videoId, CancellationToken ct)
+    {
+        EnsureOwnDevice(id);
+        var media = await videos.OpenPlaybackStreamAsync(videoId, preferVariant: true, ct);
+        return File(media.Content, media.ContentType, enableRangeProcessing: true);
     }
 
     /// <summary>Отчёт о том, что уже скачано и проверено. Используется для контроля кэша.</summary>

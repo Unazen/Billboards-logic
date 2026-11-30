@@ -252,6 +252,9 @@ public class DeviceManifestTests
 
         public Task<Uri> GetDownloadUrlAsync(Guid userId, bool isAdmin, Guid videoId, CancellationToken ct = default) =>
             throw new NotSupportedException();
+
+        public Task<VideoStreamDto> OpenPlaybackStreamAsync(Guid videoId, bool preferVariant = true, CancellationToken ct = default) =>
+            throw new NotSupportedException();
     }
 
     private static DeviceService Service(TestDb t) =>

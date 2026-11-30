@@ -65,7 +65,7 @@ var cache = new LocalCacheManager(
     options.CacheCapacityBytes,
     log: Console.Out);
 
-var downloader = new HttpVideoDownloader(mediaHttpClient);
+var downloader = new HttpVideoDownloader(mediaHttpClient, options.DeviceToken);
 
 var runner = new SimulatorRunner(
     options,

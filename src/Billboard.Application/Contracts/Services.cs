@@ -27,6 +27,9 @@ public interface IVideoService
 
     /// <summary>Для manifest устройства: файл (предпочтительно сжатый вариант) и ссылка на него.</summary>
     Task<VideoSourceDto> GetPlaybackSourceAsync(Guid videoId, CancellationToken ct = default);
+
+    /// <summary>Открывает поток видеофайла из хранилища (сжатый вариант при preferVariant=true, иначе оригинал).</summary>
+    Task<VideoStreamDto> OpenPlaybackStreamAsync(Guid videoId, bool preferVariant = true, CancellationToken ct = default);
 }
 
 public interface IWalletService

@@ -26,6 +26,12 @@ public record VideoDto(
 /// <summary>Источник для устройства: куда идти за файлом. Используется при сборке manifest.</summary>
 public record VideoSourceDto(Guid VideoId, Uri Url, long SizeBytes, string? Checksum);
 
+/// <summary>Поток видеофайла для HTTP-стриминга и скачивания устройствами.</summary>
+public record VideoStreamDto(Stream Content, string ContentType, string FileName, long SizeBytes);
+
+/// <summary>Временная подписанная ссылка на воспроизведение/скачивание видео.</summary>
+public record VideoPlaybackLinkDto(Guid VideoId, string Token, string Url, DateTimeOffset ExpiresAt);
+
 // ---------- Тарифы ----------
 public record TariffDto(
     Guid Id,

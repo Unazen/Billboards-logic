@@ -37,7 +37,7 @@ public sealed class VideoService(
     public async Task<UploadInitDto> CreateUploadAsync(Guid userId, CreateUploadRequest request, CancellationToken ct = default)
     {
         var plan = await tariffs.GetEffectivePlanAsync(userId, ct);
-        var count = await db.VideoAssets.CountAsync(v => v.OwnerId == userId, ct);
+        var count = await db.VideoAssets.CountAsync(v => v.OwnerId == userId && v.Status != VideoStatus.Failed, ct);
         VideoPolicy.ValidateUploadRequest(plan, request.FileName, request.SizeBytes, count);
 
         var asset = NewAsset(userId, request.FileName);
@@ -81,7 +81,7 @@ public sealed class VideoService(
         var uri = UrlGuard.ParseAndValidate(url);
 
         var plan = await tariffs.GetEffectivePlanAsync(userId, ct);
-        var count = await db.VideoAssets.CountAsync(v => v.OwnerId == userId, ct);
+        var count = await db.VideoAssets.CountAsync(v => v.OwnerId == userId && v.Status != VideoStatus.Failed, ct);
         if (count >= plan.MaxVideoCount)
             throw AppException.Conflict("VIDEO_LIMIT_REACHED",
                 $"Достигнут лимит медиатеки по тарифу «{plan.Name}»: {plan.MaxVideoCount} видео.");
@@ -261,6 +261,25 @@ public sealed class VideoService(
         return variant is not null
             ? new VideoSourceDto(asset.Id, await storage.GetDownloadUrlAsync(variant.StorageKey, ttl, ct), variant.SizeBytes, variant.Checksum)
             : new VideoSourceDto(asset.Id, await storage.GetDownloadUrlAsync(asset.StorageKey, ttl, ct), asset.SizeBytes, asset.Checksum);
+    }
+
+    public async Task<VideoStreamDto> OpenPlaybackStreamAsync(Guid videoId, bool preferVariant = true, CancellationToken ct = default)
+    {
+        var asset = await db.VideoAssets.AsNoTracking().Include(v => v.Variants).FirstOrDefaultAsync(v => v.Id == videoId, ct)
+                    ?? throw AppException.NotFound("Видео");
+        if (asset.Status != VideoStatus.Ready)
+            throw AppException.Conflict("VIDEO_NOT_READY", "Видео ещё не готово.");
+
+        var variant = preferVariant ? asset.Variants.FirstOrDefault(v => v.Status == VideoStatus.Ready) : null;
+        if (variant is not null)
+        {
+            var variantStream = await storage.OpenReadAsync(variant.StorageKey, ct);
+            return new VideoStreamDto(variantStream, "video/mp4", asset.OriginalFileName, variant.SizeBytes);
+        }
+
+        var originalStream = await storage.OpenReadAsync(asset.StorageKey, ct);
+        var contentType = string.IsNullOrWhiteSpace(asset.ContentType) ? "video/mp4" : asset.ContentType;
+        return new VideoStreamDto(originalStream, contentType, asset.OriginalFileName, asset.SizeBytes);
     }
 
     // ---------- удаление ----------

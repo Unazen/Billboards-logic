@@ -7,10 +7,12 @@ public sealed class HttpVideoDownloader : IVideoDownloader
 {
     private const int BufferSize = 81920;
     private readonly HttpClient _httpClient;
+    private readonly string? _deviceToken;
 
-    public HttpVideoDownloader(HttpClient httpClient)
+    public HttpVideoDownloader(HttpClient httpClient, string? deviceToken = null)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _deviceToken = string.IsNullOrWhiteSpace(deviceToken) ? null : deviceToken.Trim();
     }
 
     public async Task DownloadAsync(
@@ -23,6 +25,14 @@ public sealed class HttpVideoDownloader : IVideoDownloader
 
         if (TryGetLocalPath(item.DownloadUrl, out var localPath))
         {
+            if (!File.Exists(localPath))
+            {
+                throw new FileNotFoundException(
+                    $"Локальный файл из manifest не найден на этой машине: {localPath}. " +
+                    "Убедитесь, что API отдаёт HTTP-ссылку на видео.",
+                    localPath);
+            }
+
             await using var source = new FileStream(
                 localPath,
                 FileMode.Open,
@@ -42,8 +52,14 @@ public sealed class HttpVideoDownloader : IVideoDownloader
                 $"Неподдерживаемый DownloadUrl: {item.DownloadUrl}. Ожидается http(s) или локальный файл.");
         }
 
-        using var response = await _httpClient.GetAsync(
-            uri,
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        if (_deviceToken is not null && uri.AbsolutePath.Contains("/api/v1/devices/", StringComparison.OrdinalIgnoreCase))
+        {
+            request.Headers.TryAddWithoutValidation("X-Device-Token", _deviceToken);
+        }
+
+        using var response = await _httpClient.SendAsync(
+            request,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
 

@@ -29,19 +29,20 @@
     <div class="video-stats">
         <div class="video-stat-card"><div class="stat-icon purple">▣</div><div><span>Всего материалов</span><strong>@VideoItems.Count</strong></div></div>
         <div class="video-stat-card"><div class="stat-icon blue">▶</div><div><span>Готовы к показу</span><strong>@VideoItems.Count(item => item.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase))</strong></div></div>
-        <div class="video-stat-card"><div class="stat-icon green">↗</div><div><span>Обрабатываются</span><strong>@VideoItems.Count(item => !item.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase))</strong></div></div>
+        <div class="video-stat-card"><div class="stat-icon green">↗</div><div><span>В обработке / с ошибкой</span><strong>@VideoItems.Count(item => !item.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase))</strong></div></div>
     </div>
 
     <div class="upload-section">
         <div class="section-heading">
-            <div><h2>Добавить рекламный материал</h2><p>Файл будет загружен в хранилище через API</p></div>
+            <div><h2>Добавить рекламный материал</h2><p>Загрузите видеофайл с компьютера или импортируйте по прямой ссылке</p></div>
+            <a href="/schedules/create" class="primary-button">+ Создать расписание</a>
         </div>
         <label class="upload-zone">
             <InputFile OnChange="UploadFilesAsync" multiple accept=".mp4,.webm,.mov,.mkv" class="upload-input" disabled="@IsUploading" />
             <div class="upload-content">
                 <div class="upload-icon">↑</div>
-                <h3>@(IsUploading ? "Загрузка файла…" : "Выберите видеофайлы")</h3>
-                <p>Нажмите здесь, чтобы загрузить записи в медиатеку</p>
+                <h3>@(IsUploading ? "Загрузка и обработка видео…" : "Выберите видеофайлы или перетащите сюда")</h3>
+                <p>Нажмите здесь, чтобы загрузить ролики в медиатеку</p>
                 <span class="supported-formats">
                     MP4, WEBM, MOV, MKV
                     @if (CurrentTariff is not null)
@@ -51,21 +52,31 @@
                 </span>
             </div>
         </label>
+
+        <div class="add-form" style="margin-top: 16px;">
+            <input type="url" @bind="ImportUrl" placeholder="Или вставьте прямую ссылку на видео (https://.../video.mp4)" disabled="@IsUploading" />
+            <button type="button" class="action-button" @onclick="ImportFromUrlAsync" disabled="@(IsUploading || string.IsNullOrWhiteSpace(ImportUrl))">
+                Импортировать по URL
+            </button>
+        </div>
+
         @if (!string.IsNullOrWhiteSpace(StatusMessage))
         {
-            <div class="upload-message @(HasError ? "error" : string.Empty)" role="status">@StatusMessage</div>
+            <div class="billing-message @(HasError ? string.Empty : "success")" role="@(HasError ? "alert" : "status")" style="margin-top: 14px;">
+                @StatusMessage
+            </div>
         }
     </div>
 
     <div class="library-section">
         <div class="library-heading">
-            <div><h2>Моя медиатека</h2><p>Данные загружены из API</p></div>
+            <div><h2>Моя медиатека</h2><p>Готовые ролики доступны для назначения в расписания</p></div>
             <input class="video-search" type="search" placeholder="Поиск видео..." @bind="SearchText" />
         </div>
 
         @if (!string.IsNullOrWhiteSpace(ErrorMessage))
         {
-            <div class="upload-message error" role="alert">@ErrorMessage</div>
+            <div class="billing-message" role="alert">@ErrorMessage</div>
         }
         else if (IsLoading)
         {
@@ -75,17 +86,32 @@
         {
             <div class="video-table-wrapper">
                 <table class="video-table">
-                    <thead><tr><th>Название</th><th>Длительность</th><th>Размер</th><th>Дата добавления</th><th>Статус</th><th></th></tr></thead>
+                    <thead><tr><th>Название</th><th>Длительность</th><th>Размер</th><th>Дата добавления</th><th>Статус</th><th>Действия</th></tr></thead>
                     <tbody>
                         @foreach (var item in FilteredVideos)
                         {
+                            var isReady = item.Status.Equals("Ready", StringComparison.OrdinalIgnoreCase);
                             <tr @key="item.Id">
                                 <td><div class="video-name"><div class="video-file-icon">▶</div><div><strong>@item.FileName</strong><span>@item.ContentType</span></div></div></td>
                                 <td>@(item.DurationSeconds is > 0 ? $"{item.DurationSeconds:0.##} сек." : "—")</td>
                                 <td>@FormatSize(item.SizeBytes)</td>
                                 <td>@item.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
-                                <td><span class="video-status">@StatusText(item.Status)</span>@if (!string.IsNullOrWhiteSpace(item.FailureReason)){<small>@item.FailureReason</small>}</td>
-                                <td><button class="delete-button" title="Удалить файл" @onclick="() => DeleteAsync(item)" disabled="@IsUploading">✕</button></td>
+                                <td>
+                                    <span class="client-status @(StatusCssClass(item.Status))"><i></i>@StatusText(item.Status)</span>
+                                    @if (!string.IsNullOrWhiteSpace(item.FailureReason))
+                                    {
+                                        <small style="display:block; margin-top:4px; color:#b91c1c;">@item.FailureReason</small>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="action-group">
+                                        @if (isReady)
+                                        {
+                                            <button type="button" class="action-button" title="Предпросмотр видео" @onclick="() => OpenPreviewAsync(item)" disabled="@IsUploading">▶ Просмотр</button>
+                                        }
+                                        <button type="button" class="delete-button" title="Удалить файл" @onclick="() => DeleteAsync(item)" disabled="@IsUploading">Удалить</button>
+                                    </div>
+                                </td>
                             </tr>
                         }
                     </tbody>
@@ -103,8 +129,41 @@
     </div>
 </div>
 
+@if (PreviewVideo is not null)
+{
+    <div class="app-modal-backdrop" @onclick="ClosePreview">
+        <div class="app-modal" @onclick:stopPropagation>
+            <div class="app-modal-header">
+                <div>
+                    <h2>@PreviewVideo.FileName</h2>
+                    <p>
+                        @(PreviewVideo.DurationSeconds is > 0 ? $"{PreviewVideo.DurationSeconds:0.##} сек." : "Длительность неизвестна")
+                        · @FormatSize(PreviewVideo.SizeBytes) · @PreviewVideo.ContentType
+                    </p>
+                </div>
+                <button type="button" class="app-modal-close" @onclick="ClosePreview" aria-label="Закрыть">✕</button>
+            </div>
+            <div class="app-modal-body">
+                @if (!string.IsNullOrWhiteSpace(PreviewUrl))
+                {
+                    <video key="@PreviewUrl" src="@PreviewUrl" controls autoplay playsinline style="width:100%; max-height:60vh; border-radius:10px; background:#000;"></video>
+                }
+                else
+                {
+                    <p>Загрузка видеопотока…</p>
+                }
+            </div>
+            <div class="app-modal-footer">
+                <a href="/schedules/create" class="primary-button">Создать расписание с этим видео →</a>
+                <button type="button" class="action-button" @onclick="ClosePreview">Закрыть</button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private string SearchText { get; set; } = string.Empty;
+    private string ImportUrl { get; set; } = string.Empty;
     private string StatusMessage { get; set; } = string.Empty;
     private string? ErrorMessage { get; set; }
     private bool HasError { get; set; }
@@ -112,6 +171,8 @@
     private bool IsUploading { get; set; }
     private IReadOnlyList<Billboard.Application.Contracts.VideoDto> VideoItems { get; set; } = [];
     private Billboard.Application.Contracts.TariffDto? CurrentTariff { get; set; }
+    private Billboard.Application.Contracts.VideoDto? PreviewVideo { get; set; }
+    private string? PreviewUrl { get; set; }
     private int ActiveVideoCount => VideoItems.Count(v => !v.Status.Equals("Failed", StringComparison.OrdinalIgnoreCase));
     private IEnumerable<Billboard.Application.Contracts.VideoDto> FilteredVideos =>
         VideoItems.Where(item => item.FileName.Contains(SearchText, StringComparison.OrdinalIgnoreCase));
@@ -125,6 +186,7 @@
         ErrorMessage = null;
         HasError = false;
         var uploaded = 0;
+        var maxBytes = Math.Max(CurrentTariff?.MaxVideoSizeBytes ?? 512L * 1024 * 1024, 512L * 1024 * 1024);
         try
         {
             foreach (var file in args.GetMultipleFiles(20))
@@ -137,7 +199,14 @@
                     continue;
                 }
 
-                await using var stream = file.OpenReadStream(512L * 1024 * 1024);
+                if (CurrentTariff is not null && file.Size > CurrentTariff.MaxVideoSizeBytes)
+                {
+                    HasError = true;
+                    StatusMessage += $"Файл {file.Name} ({FormatSize(file.Size)}) превышает лимит тарифа «{CurrentTariff.Name}» ({FormatLimitBytes(CurrentTariff.MaxVideoSizeBytes)}). ";
+                    continue;
+                }
+
+                await using var stream = file.OpenReadStream(maxBytes);
                 await Api.UploadVideoAsync(
                     file.Name,
                     string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
@@ -148,12 +217,13 @@
 
             await LoadAsync();
             if (uploaded > 0)
-                StatusMessage += $"Успешно загружено файлов: {uploaded}.";
+                StatusMessage += $"Успешно загружено файлов: {uploaded}. Теперь можно создать расписание.";
         }
         catch (BillboardApiException exception)
         {
             HasError = true;
             StatusMessage = exception.Message;
+            await LoadAsync();
         }
         catch (HttpRequestException)
         {
@@ -165,10 +235,77 @@
             HasError = true;
             StatusMessage = $"Не удалось прочитать файл: {exception.Message}";
         }
+        catch (TaskCanceledException)
+        {
+            HasError = true;
+            StatusMessage = "Превышено время ожидания загрузки или обработки видео. Попробуйте файл меньшего размера.";
+        }
         finally
         {
             IsUploading = false;
         }
+    }
+
+    private async Task ImportFromUrlAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ImportUrl)) return;
+
+        IsUploading = true;
+        StatusMessage = string.Empty;
+        ErrorMessage = null;
+        HasError = false;
+        try
+        {
+            var imported = await Api.PostAsync<Billboard.Application.Contracts.VideoDto>(
+                "api/v1/videos/import-url",
+                new Billboard.Application.Contracts.ImportUrlRequest(ImportUrl.Trim()));
+            ImportUrl = string.Empty;
+            StatusMessage = $"Видео «{imported.FileName}» успешно импортировано ({(imported.DurationSeconds is > 0 ? $"{imported.DurationSeconds:0.##} сек." : "готово")}).";
+            await LoadAsync();
+        }
+        catch (BillboardApiException exception)
+        {
+            HasError = true;
+            StatusMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            HasError = true;
+            StatusMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsUploading = false;
+        }
+    }
+
+    private async Task OpenPreviewAsync(Billboard.Application.Contracts.VideoDto video)
+    {
+        PreviewVideo = video;
+        PreviewUrl = null;
+        ErrorMessage = null;
+        try
+        {
+            var link = await Api.GetAsync<Billboard.Application.Contracts.VideoPlaybackLinkDto>(
+                $"api/v1/videos/{video.Id}/playback-link");
+            PreviewUrl = $"/media/files/{Uri.EscapeDataString(link.Token)}";
+        }
+        catch (BillboardApiException exception)
+        {
+            PreviewVideo = null;
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            PreviewVideo = null;
+            ErrorMessage = "Не удалось получить поток видео.";
+        }
+    }
+
+    private void ClosePreview()
+    {
+        PreviewVideo = null;
+        PreviewUrl = null;
     }
 
     private async Task DeleteAsync(Billboard.Application.Contracts.VideoDto video)
@@ -231,7 +368,15 @@
     {
         "Ready" => "Готово",
         "Processing" => "Обработка",
+        "Uploading" => "Загрузка",
         "Failed" => "Ошибка",
         _ => status
+    };
+
+    private static string StatusCssClass(string status) => status switch
+    {
+        "Ready" => "online",
+        "Failed" => "offline",
+        _ => "paused"
     };
 }

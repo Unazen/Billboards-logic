@@ -53,6 +53,14 @@ public class CampaignFlowTests
         Assert.Equal(6, file.GetProperty("minimumPlaysPerHour").GetInt32());
         Assert.Equal(2048, file.GetProperty("sizeBytes").GetInt64());
 
+        // Временная ссылка в манифесте должна быть HTTP(S) и реально отдавать байты видеофайла.
+        var downloadUrl = file.GetProperty("downloadUrl").GetString()!;
+        Assert.StartsWith("http", downloadUrl, StringComparison.OrdinalIgnoreCase);
+        using var mediaResponse = await client.GetAsync(new Uri(downloadUrl).PathAndQuery);
+        Assert.Equal(HttpStatusCode.OK, mediaResponse.StatusCode);
+        var downloadedBytes = await mediaResponse.Content.ReadAsByteArrayAsync();
+        Assert.Equal(2048, downloadedBytes.Length);
+
         // Показ: списание ровно один раз.
         var events = new
         {
