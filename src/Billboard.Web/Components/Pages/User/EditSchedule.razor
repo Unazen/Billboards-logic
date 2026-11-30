@@ -38,7 +38,8 @@
                     <select id="video" @bind="VideoId" required>
                         @foreach (var video in Videos)
                         {
-                            <option value="@video.Id">@video.FileName (@video.Status)</option>
+                            var duration = video.DurationSeconds is > 0 ? $"{video.DurationSeconds:0.##} сек." : "длительность неизвестна";
+                            <option value="@video.Id">@video.FileName (@duration · @video.Status)</option>
                         }
                     </select>
                 </div>

@@ -14,7 +14,15 @@
         </div>
         <div class="videos-header-info">
             <span class="storage-label">Материалов в библиотеке</span>
-            <span class="storage-value">@VideoItems.Count файлов</span>
+            <span class="storage-value">
+                @ActiveVideoCount @(CurrentTariff is not null ? $"/ {CurrentTariff.MaxVideoCount}" : string.Empty) файлов
+            </span>
+            @if (CurrentTariff is not null)
+            {
+                <span class="storage-label">
+                    Тариф «@CurrentTariff.Name»: до @CurrentTariff.MaxVideoDurationSeconds сек. · до @FormatLimitBytes(CurrentTariff.MaxVideoSizeBytes)
+                </span>
+            }
         </div>
     </div>
 
@@ -34,7 +42,13 @@
                 <div class="upload-icon">↑</div>
                 <h3>@(IsUploading ? "Загрузка файла…" : "Выберите видеофайлы")</h3>
                 <p>Нажмите здесь, чтобы загрузить записи в медиатеку</p>
-                <span class="supported-formats">MP4, WEBM, MOV, MKV</span>
+                <span class="supported-formats">
+                    MP4, WEBM, MOV, MKV
+                    @if (CurrentTariff is not null)
+                    {
+                        <span> · до @CurrentTariff.MaxVideoDurationSeconds сек. · до @FormatLimitBytes(CurrentTariff.MaxVideoSizeBytes)</span>
+                    }
+                </span>
             </div>
         </label>
         @if (!string.IsNullOrWhiteSpace(StatusMessage))
@@ -61,12 +75,13 @@
         {
             <div class="video-table-wrapper">
                 <table class="video-table">
-                    <thead><tr><th>Название</th><th>Размер</th><th>Дата добавления</th><th>Статус</th><th></th></tr></thead>
+                    <thead><tr><th>Название</th><th>Длительность</th><th>Размер</th><th>Дата добавления</th><th>Статус</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var item in FilteredVideos)
                         {
                             <tr @key="item.Id">
                                 <td><div class="video-name"><div class="video-file-icon">▶</div><div><strong>@item.FileName</strong><span>@item.ContentType</span></div></div></td>
+                                <td>@(item.DurationSeconds is > 0 ? $"{item.DurationSeconds:0.##} сек." : "—")</td>
                                 <td>@FormatSize(item.SizeBytes)</td>
                                 <td>@item.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")</td>
                                 <td><span class="video-status">@StatusText(item.Status)</span>@if (!string.IsNullOrWhiteSpace(item.FailureReason)){<small>@item.FailureReason</small>}</td>
@@ -96,6 +111,8 @@
     private bool IsLoading { get; set; } = true;
     private bool IsUploading { get; set; }
     private IReadOnlyList<Billboard.Application.Contracts.VideoDto> VideoItems { get; set; } = [];
+    private Billboard.Application.Contracts.TariffDto? CurrentTariff { get; set; }
+    private int ActiveVideoCount => VideoItems.Count(v => !v.Status.Equals("Failed", StringComparison.OrdinalIgnoreCase));
     private IEnumerable<Billboard.Application.Contracts.VideoDto> FilteredVideos =>
         VideoItems.Where(item => item.FileName.Contains(SearchText, StringComparison.OrdinalIgnoreCase));
 
@@ -179,7 +196,11 @@
     {
         try
         {
-            VideoItems = await Api.GetListAsync<Billboard.Application.Contracts.VideoDto>("api/v1/videos?all=false");
+            var videosTask = Api.GetListAsync<Billboard.Application.Contracts.VideoDto>("api/v1/videos?all=false");
+            var tariffTask = Api.GetAsync<Billboard.Application.Contracts.TariffDto>("api/v1/tariffs/current");
+            await Task.WhenAll(videosTask, tariffTask);
+            VideoItems = await videosTask;
+            CurrentTariff = await tariffTask;
             ErrorMessage = null;
         }
         catch (BillboardApiException exception)
@@ -200,6 +221,11 @@
         bytes >= 1024L * 1024 * 1024
             ? $"{bytes / (1024d * 1024 * 1024):F2} ГБ"
             : $"{bytes / 1024d / 1024:F2} МБ";
+
+    private static string FormatLimitBytes(long bytes) =>
+        bytes >= 1024L * 1024 * 1024
+            ? $"{bytes / (1024d * 1024 * 1024):0.##} ГБ"
+            : $"{bytes / 1024d / 1024:0} МБ";
 
     private static string StatusText(string status) => status switch
     {

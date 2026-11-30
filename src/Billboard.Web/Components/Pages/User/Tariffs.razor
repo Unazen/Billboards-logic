@@ -47,7 +47,7 @@
                         }
                     </div>
                     <div class="tariff-price">
-                        <strong>@(tariff.MonthlyPrice == 0 ? "Бесплатно" : $"{tariff.MonthlyPrice.ToString("N0", RussianCulture)} $")</strong>
+                        <strong>@(tariff.MonthlyPrice == 0 ? "Бесплатно" : $"{FormatMoney(tariff.MonthlyPrice)} $")</strong>
                         @if (tariff.MonthlyPrice > 0)
                         {
                             <span>/ месяц</span>
@@ -144,11 +144,25 @@
     [
         $"До {tariff.MaxVideoCount} рекламных материалов",
         $"Максимальный размер файла: {FormatBytes(tariff.MaxVideoSizeBytes)}",
-        $"Длительность видео до {tariff.MaxVideoDurationSeconds / 60} мин",
+        $"Длительность видео: до {tariff.MaxVideoDurationSeconds} сек.",
+        $"Сжатие видео: {CompressionLabel(tariff.CompressionLevel)}",
         tariff.AdvancedStatistics ? "Расширенная статистика" : "Базовая статистика",
         tariff.PriorityProcessing ? "Приоритетная обработка" : "Стандартная обработка",
-        $"Скидка за несколько билбордов: {tariff.MultiBillboardDiscountPercent:N0}%"
+        $"Скидка за несколько билбордов: {tariff.MultiBillboardDiscountPercent:0.##}%"
     ];
+
+    private static string CompressionLabel(string level) => level switch
+    {
+        "None" => "без сжатия",
+        "Basic" => "базовое (до 720p)",
+        "Full" => "высокое качество (до 1080p)",
+        _ => level
+    };
+
+    private static string FormatMoney(decimal amount) =>
+        amount % 1m == 0m
+            ? amount.ToString("N0", RussianCulture)
+            : amount.ToString("N2", RussianCulture);
 
     private static string FormatBytes(long bytes) =>
         bytes >= 1024L * 1024 * 1024
