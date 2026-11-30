@@ -142,7 +142,7 @@
     background: #f7f5ff;
 }
 
-.upload-input {
+.upload-zone ::deep .upload-input {
     position: absolute;
     inset: 0;
     width: 100%;
