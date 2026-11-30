@@ -1,7 +1,29 @@
 using System.Security.Cryptography;
+using Billboard.Application.Contracts;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace Billboard.Api.Infrastructure;
+
+/// <summary>Шифрует и расшифровывает токены устройств через ASP.NET Core DataProtection.</summary>
+public sealed class DataProtectionDeviceTokenProtector(IDataProtectionProvider dataProtectionProvider) : IDeviceTokenProtector
+{
+    private readonly IDataProtector _protector = dataProtectionProvider.CreateProtector("Billboard.DeviceToken.v1");
+
+    public string Protect(string plainToken) => _protector.Protect(plainToken);
+
+    public string? TryUnprotect(string? protectedToken)
+    {
+        if (string.IsNullOrWhiteSpace(protectedToken)) return null;
+        try
+        {
+            return _protector.Unprotect(protectedToken);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+}
 
 /// <summary>
 /// Формирует и проверяет временные подписанные токены для HTTP-доступа к медиафайлам.

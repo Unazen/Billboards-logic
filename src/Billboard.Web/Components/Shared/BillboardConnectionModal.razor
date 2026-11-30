@@ -1,0 +1,233 @@
+@inject BillboardApiClient Api
+@inject IJSRuntime JS
+
+@if (BillboardId is { } id)
+{
+    <div class="app-modal-backdrop" @onclick="CloseAsync">
+        <div class="app-modal" @onclick:stopPropagation>
+            <div class="app-modal-header">
+                <div>
+                    <h2>Подключение симулятора билборда</h2>
+                    <p>@(Connection is not null ? $"{Connection.BillboardName} · {Connection.Address}" : "Загрузка данных подключения…")</p>
+                </div>
+                <button type="button" class="app-modal-close" @onclick="CloseAsync" aria-label="Закрыть">✕</button>
+            </div>
+
+            <div class="app-modal-body">
+                @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+                {
+                    <div class="billing-message" role="alert">@ErrorMessage</div>
+                }
+                @if (!string.IsNullOrWhiteSpace(StatusMessage))
+                {
+                    <div class="billing-message success" role="status">@StatusMessage</div>
+                }
+
+                @if (IsLoading)
+                {
+                    <p>Получение ID и токена устройства…</p>
+                }
+                else if (Connection is not null)
+                {
+                    <div class="modal-field">
+                        <label>ID билборда (<code>--billboard-id</code>)</label>
+                        <div class="code-block-row">
+                            <div class="code-box">@Connection.BillboardId</div>
+                            <button type="button" class="action-button" @onclick='() => CopyAsync("id", Connection.BillboardId.ToString())'>
+                                @(CopiedKey == "id" ? "Скопировано ✓" : "Копировать ID")
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="modal-field">
+                        <label>Токен устройства (<code>X-Device-Token</code> / <code>--device-token</code>)</label>
+                        @if (Connection.HasStoredToken && !string.IsNullOrWhiteSpace(Connection.DeviceToken))
+                        {
+                            <div class="code-block-row">
+                                <div class="code-box">@Connection.DeviceToken</div>
+                                <button type="button" class="action-button" @onclick='() => CopyAsync("token", Connection.DeviceToken)'>
+                                    @(CopiedKey == "token" ? "Скопировано ✓" : "Копировать токен")
+                                </button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="billing-message" role="alert">
+                                Токен этого билборда был создан ранее и недоступен для чтения. Нажмите «Перевыпустить токен», чтобы сгенерировать новый токен и сразу получить готовую команду запуска.
+                            </div>
+                        }
+                        <p class="field-hint">
+                            Токен авторизует симулятор при обращении к API (<code>manifest</code>, <code>heartbeat</code>, <code>playback-events</code>).
+                            При перевыпуске старый токен перестаёт действовать.
+                        </p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="sim-api-url">Адрес API для симулятора (<code>--api</code>)</label>
+                        <div class="code-block-row">
+                            <input id="sim-api-url" @bind="CustomApiUrl" @bind:event="oninput" placeholder="http://localhost:8080" />
+                            <button type="button" class="action-button" @onclick="() => LoadAsync(id)">Сбросить</button>
+                        </div>
+                        <p class="field-hint">Укажите адрес, по которому симулятор из вашего терминала обращается к <code>Billboard.Api</code> (по умолчанию <code>http://localhost:8080</code>).</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label>Готовая команда запуска симулятора (терминал Linux / macOS / Windows)</label>
+                        <div class="code-block-row">
+                            <div class="code-box">@EffectiveCommand</div>
+                            <button type="button" class="primary-button" @onclick='() => CopyAsync("cmd", EffectiveCommand)'>
+                                @(CopiedKey == "cmd" ? "Скопировано ✓" : "Копировать команду")
+                            </button>
+                        </div>
+                        <p class="field-hint">
+                            Выполните эту команду в корне проекта. Симулятор автоматически отправит heartbeat (статус станет «В сети»),
+                            скачает видео из активных расписаний и начнёт ротацию.
+                        </p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label>Переменные окружения (альтернатива аргументам CLI / для Docker)</label>
+                        <div class="code-block-row">
+                            <div class="code-box">@EffectiveEnvSnippet</div>
+                            <button type="button" class="action-button" @onclick='() => CopyAsync("env", EffectiveEnvSnippet)'>
+                                @(CopiedKey == "env" ? "Скопировано ✓" : "Копировать .env")
+                            </button>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="app-modal-footer" style="justify-content: space-between;">
+                <button type="button" class="delete-button" @onclick="RotateTokenAsync" disabled="@(IsBusy || IsLoading)">
+                    @(IsBusy ? "Перевыпуск…" : "↻ Перевыпустить токен")
+                </button>
+                <div style="display:flex; gap:8px;">
+                    <a href="@($"/admin/streams?billboardId={id}")" class="action-button" @onclick="CloseAsync">Открыть трансляцию →</a>
+                    <button type="button" class="primary-button" @onclick="CloseAsync">Готово</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public Guid? BillboardId { get; set; }
+
+    [Parameter]
+    public string? InitialToken { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private Guid? _loadedId;
+    private Billboard.Application.Contracts.BillboardConnectionDto? Connection { get; set; }
+    private string CustomApiUrl { get; set; } = "http://localhost:8080";
+    private string? CopiedKey { get; set; }
+    private string? StatusMessage { get; set; }
+    private string? ErrorMessage { get; set; }
+    private bool IsLoading { get; set; }
+    private bool IsBusy { get; set; }
+
+    private string NormalizedApiUrl =>
+        string.IsNullOrWhiteSpace(CustomApiUrl) ? "http://localhost:8080" : CustomApiUrl.Trim().TrimEnd('/');
+
+    private string TokenForCommands =>
+        !string.IsNullOrWhiteSpace(Connection?.DeviceToken)
+            ? Connection.DeviceToken
+            : !string.IsNullOrWhiteSpace(InitialToken)
+                ? InitialToken
+                : "<ПЕРЕВЫПУСТИТЕ_ТОКЕН>";
+
+    private string EffectiveCommand =>
+        $"dotnet run --project src/Billboard.Simulator -- --billboard-id {BillboardId} --device-token \"{TokenForCommands}\" --api {NormalizedApiUrl}";
+
+    private string EffectiveEnvSnippet =>
+        $"BILLBOARD_ID={BillboardId}\nBILLBOARD_DEVICE_TOKEN={TokenForCommands}\nBILLBOARD_API_URL={NormalizedApiUrl}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (BillboardId is null)
+        {
+            _loadedId = null;
+            Connection = null;
+            return;
+        }
+
+        if (_loadedId != BillboardId)
+        {
+            _loadedId = BillboardId;
+            CopiedKey = null;
+            StatusMessage = null;
+            await LoadAsync(BillboardId.Value);
+        }
+    }
+
+    private async Task LoadAsync(Guid id)
+    {
+        IsLoading = true;
+        ErrorMessage = null;
+        try
+        {
+            Connection = await Api.GetAsync<Billboard.Application.Contracts.BillboardConnectionDto>(
+                $"api/v1/admin/billboards/{id}/connection");
+            CustomApiUrl = Connection.ApiBaseUrl;
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось получить данные подключения от API.";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private async Task RotateTokenAsync()
+    {
+        if (BillboardId is not { } id) return;
+        IsBusy = true;
+        ErrorMessage = null;
+        StatusMessage = null;
+        CopiedKey = null;
+        try
+        {
+            var rotated = await Api.PostAsync<Billboard.Application.Contracts.BillboardCreatedDto>(
+                $"api/v1/admin/billboards/{id}/rotate-device-token", new { });
+            InitialToken = rotated.DeviceToken;
+            await LoadAsync(id);
+            StatusMessage = "Новый токен устройства создан и сохранён. Обновите токен в запущенном симуляторе.";
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось перевыпустить токен.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task CopyAsync(string key, string value)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("billboardCopyText", value);
+            CopiedKey = key;
+        }
+        catch (JSException)
+        {
+            ErrorMessage = "Не удалось скопировать в буфер обмена. Выделите текст вручную.";
+        }
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+}

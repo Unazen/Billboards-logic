@@ -165,4 +165,22 @@ public class AdminBillboardsController(IBillboardService billboards) : ApiContro
     [HttpPost("{id:guid}/rotate-device-token")]
     public async Task<ActionResult<BillboardCreatedDto>> RotateToken(Guid id, CancellationToken ct) =>
         Ok(await billboards.RotateDeviceTokenAsync(id, ct));
+
+    /// <summary>Данные для запуска симулятора: ID, токен устройства и готовые команды терминала.</summary>
+    [HttpGet("{id:guid}/connection")]
+    public async Task<ActionResult<BillboardConnectionDto>> GetConnection(
+        Guid id,
+        [FromQuery] string? apiUrl = null,
+        [FromServices] IConfiguration? config = null,
+        CancellationToken ct = default)
+    {
+        var suggestedApi = !string.IsNullOrWhiteSpace(apiUrl)
+            ? apiUrl
+            : config?["PublicApiUrl"]
+              ?? (Request.Host.HasValue && !Request.Host.Host.Equals("api", StringComparison.OrdinalIgnoreCase)
+                  ? $"{Request.Scheme}://{Request.Host}"
+                  : "http://localhost:8080");
+
+        return Ok(await billboards.GetConnectionInfoAsync(id, suggestedApi, ct));
+    }
 }

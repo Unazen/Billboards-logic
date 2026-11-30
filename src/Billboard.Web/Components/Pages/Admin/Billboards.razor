@@ -81,6 +81,7 @@
                                 <td>@(device.LastSeenAt?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "Нет данных")</td>
                                 <td>
                                     <div class="action-group">
+                                        <button type="button" class="primary-button" @onclick="() => OpenConnectionModal(device.Id)" disabled="@IsBusy">Подключить / Токен</button>
                                         <button type="button" class="action-button" @onclick="() => OpenEditModal(device)" disabled="@IsBusy">Изменить</button>
                                         <a href="@($"/admin/streams?billboardId={device.Id}")" class="action-button">Эфир</a>
                                         @if (disabled)
@@ -253,9 +254,16 @@
     </div>
 }
 
+<BillboardConnectionModal BillboardId="ConnectionBillboardId"
+                          InitialToken="ConnectionInitialToken"
+                          OnClose="CloseConnectionModal" />
+
 @code {
     private IReadOnlyList<Billboard.Application.Contracts.BillboardDto> Devices { get; set; } = [];
     private IReadOnlyList<Billboard.Application.Contracts.AdminUserDto> Users { get; set; } = [];
+
+    private Guid? ConnectionBillboardId { get; set; }
+    private string? ConnectionInitialToken { get; set; }
 
     private bool IsFormModalOpen { get; set; }
     private Billboard.Application.Contracts.BillboardDto? EditingDevice { get; set; }
@@ -365,7 +373,9 @@
             {
                 var created = await Api.PostAsync<Billboard.Application.Contracts.BillboardCreatedDto>(
                     "api/v1/admin/billboards", request);
-                Message = $"Билборд «{created.Billboard.Name}» создан. ID: {created.Billboard.Id} · Токен устройства: {created.DeviceToken}";
+                Message = $"Билборд «{created.Billboard.Name}» создан. Откройте данные подключения, чтобы запустить симулятор.";
+                ConnectionBillboardId = created.Billboard.Id;
+                ConnectionInitialToken = created.DeviceToken;
             }
             else
             {
@@ -401,6 +411,18 @@
         await RunDeviceActionAsync(
             async () => await Api.PostAsync<Billboard.Application.Contracts.BillboardDto>($"api/v1/admin/billboards/{device.Id}/enable", new { }),
             $"Билборд «{device.Name}» включён.");
+
+    private void OpenConnectionModal(Guid billboardId)
+    {
+        ConnectionInitialToken = null;
+        ConnectionBillboardId = billboardId;
+    }
+
+    private void CloseConnectionModal()
+    {
+        ConnectionBillboardId = null;
+        ConnectionInitialToken = null;
+    }
 
     private void OpenDeleteModal(Billboard.Application.Contracts.BillboardDto device)
     {

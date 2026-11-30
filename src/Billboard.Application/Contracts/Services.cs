@@ -131,6 +131,12 @@ public interface IPlacementGroupService
     Task<GroupPlacementOperationDto> CreateDraftsAsync(Guid userId, PlacementGroupRequestDto request, CancellationToken ct = default);
 }
 
+public interface IDeviceTokenProtector
+{
+    string Protect(string plainToken);
+    string? TryUnprotect(string? protectedToken);
+}
+
 public interface IBillboardService
 {
     /// <summary>Каталог устройств. ownerUserId != null — только «мои»: владение или действующее размещение.</summary>
@@ -142,6 +148,7 @@ public interface IBillboardService
     Task<BillboardDto> EnableAsync(Guid id, CancellationToken ct = default);
     Task DeleteAsync(Guid id, CancellationToken ct = default);
     Task<BillboardCreatedDto> RotateDeviceTokenAsync(Guid id, CancellationToken ct = default);
+    Task<BillboardConnectionDto> GetConnectionInfoAsync(Guid id, string apiBaseUrl, CancellationToken ct = default);
     Task HeartbeatAsync(Guid billboardId, HeartbeatRequest request, CancellationToken ct = default);
 }
 

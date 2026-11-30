@@ -18,6 +18,7 @@ else
     builder.Services.AddDataProtection();
 
 builder.Services.AddSingleton<MediaTokenService>();
+builder.Services.AddSingleton<Billboard.Application.Contracts.IDeviceTokenProtector, DataProtectionDeviceTokenProtector>();
 
 // ---------- Identity: пользователи и роли Admin / Client ----------
 builder.Services

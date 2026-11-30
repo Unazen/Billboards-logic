@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Billboard.Infrastructure.Services;
 
-public sealed class BillboardService(AppDbContext db) : IBillboardService
+public sealed class BillboardService(AppDbContext db, IDeviceTokenProtector? tokenProtector = null) : IBillboardService
 {
     public async Task<IReadOnlyList<BillboardDto>> ListAsync(
         bool includeDisabled, Guid? ownerUserId = null, CancellationToken ct = default)
@@ -38,6 +38,7 @@ public sealed class BillboardService(AppDbContext db) : IBillboardService
 
         var token = GenerateToken(billboard.Id);
         billboard.DeviceTokenHash = HashToken(token);
+        billboard.DeviceTokenProtected = tokenProtector is not null ? tokenProtector.Protect(token) : token;
 
         db.Billboards.Add(billboard);
         SystemLogWriter.Add(db, null, "BillboardCreated", nameof(BillboardDevice), billboard.Id);
@@ -157,9 +158,48 @@ public sealed class BillboardService(AppDbContext db) : IBillboardService
                         ?? throw AppException.NotFound("Билборд");
         var token = GenerateToken(id);
         billboard.DeviceTokenHash = HashToken(token);
+        billboard.DeviceTokenProtected = tokenProtector is not null ? tokenProtector.Protect(token) : token;
         SystemLogWriter.Add(db, null, "DeviceTokenRotated", nameof(BillboardDevice), id);
         await db.SaveChangesAsync(ct);
         return new BillboardCreatedDto(Map(billboard), token);
+    }
+
+    public async Task<BillboardConnectionDto> GetConnectionInfoAsync(Guid id, string apiBaseUrl, CancellationToken ct = default)
+    {
+        var billboard = await db.Billboards.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, ct)
+                        ?? throw AppException.NotFound("Билборд");
+
+        var normalizedApi = string.IsNullOrWhiteSpace(apiBaseUrl)
+            ? "http://localhost:8080"
+            : apiBaseUrl.Trim().TrimEnd('/');
+
+        var plainToken = tokenProtector is not null
+            ? tokenProtector.TryUnprotect(billboard.DeviceTokenProtected)
+            : billboard.DeviceTokenProtected;
+
+        // Проверяем, что расшифрованный токен совпадает с актуальным SHA-256 хэшем.
+        if (!string.IsNullOrEmpty(plainToken)
+            && !string.Equals(HashToken(plainToken), billboard.DeviceTokenHash, StringComparison.Ordinal))
+        {
+            plainToken = null;
+        }
+
+        var tokenPlaceholder = plainToken ?? "<ПЕРЕВЫПУСТИТЕ_ТОКЕН>";
+        var bashCmd = $"dotnet run --project src/Billboard.Simulator -- --billboard-id {billboard.Id} --device-token \"{tokenPlaceholder}\" --api {normalizedApi}";
+        var psCmd = $"dotnet run --project src/Billboard.Simulator -- --billboard-id {billboard.Id} --device-token \"{tokenPlaceholder}\" --api {normalizedApi}";
+        var envSnippet = $"BILLBOARD_ID={billboard.Id}\nBILLBOARD_DEVICE_TOKEN={tokenPlaceholder}\nBILLBOARD_API_URL={normalizedApi}";
+
+        return new BillboardConnectionDto(
+            billboard.Id,
+            billboard.Name,
+            billboard.Address,
+            billboard.Status.ToString(),
+            plainToken,
+            plainToken is not null,
+            normalizedApi,
+            bashCmd,
+            psCmd,
+            envSnippet);
     }
 
     public async Task HeartbeatAsync(Guid billboardId, HeartbeatRequest request, CancellationToken ct = default)

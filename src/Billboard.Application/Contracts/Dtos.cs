@@ -132,8 +132,21 @@ public record BillboardUpsertRequest(
     string? TimeZoneId,
     Guid? OwnerId = null);
 
-/// <summary>Токен возвращается один раз при создании или ротации.</summary>
+/// <summary>Токен возвращается при создании или ротации.</summary>
 public record BillboardCreatedDto(BillboardDto Billboard, string DeviceToken);
+
+/// <summary>Данные для подключения симулятора к билборду (только для администратора).</summary>
+public record BillboardConnectionDto(
+    Guid BillboardId,
+    string BillboardName,
+    string Address,
+    string Status,
+    string? DeviceToken,
+    bool HasStoredToken,
+    string ApiBaseUrl,
+    string BashCommand,
+    string PowerShellCommand,
+    string EnvSnippet);
 
 // ---------- Устройства ----------
 public record HeartbeatRequest(string? SimulatorVersion, string? Status);
