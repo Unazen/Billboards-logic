@@ -9,6 +9,7 @@ public interface ITariffService
     Task<IReadOnlyList<TariffDto>> ListAsync(bool onlyActive, CancellationToken ct = default);
     Task<TariffDto> CreateAsync(TariffUpsertRequest request, CancellationToken ct = default);
     Task<TariffDto> UpdateAsync(Guid id, TariffUpsertRequest request, CancellationToken ct = default);
+    Task DeleteAsync(Guid id, CancellationToken ct = default);
 }
 
 public interface IVideoService

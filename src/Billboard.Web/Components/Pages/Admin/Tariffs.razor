@@ -1,0 +1,544 @@
+@page "/admin/tariffs"
+
+@inject BillboardApiClient Api
+
+<PageTitle>Тарифы и цены | Billboard</PageTitle>
+
+<div class="management-page">
+    <div class="management-heading">
+        <div>
+            <h1>Управление тарифами и ценами</h1>
+            <p>Настройка тарифных планов, лимитов медиатеки и стоимости показов на билбордах в USD ($)</p>
+        </div>
+        <div class="management-heading-actions">
+            <span class="management-count">Тарифов: @TariffItems.Count</span>
+            <button type="button" class="primary-button" @onclick="OpenCreateModal" disabled="@IsBusy">+ Создать тариф</button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Message))
+    {
+        <div class="billing-message success" role="status">@Message</div>
+    }
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <div class="billing-message" role="alert">@ErrorMessage</div>
+    }
+
+    <section class="management-card">
+        <h2>Тарифные планы</h2>
+        @if (IsLoading)
+        {
+            <p>Загрузка тарифов…</p>
+        }
+        else if (TariffItems.Count == 0)
+        {
+            <p class="field-hint">Тарифных планов пока нет.</p>
+        }
+        else
+        {
+            <div class="table-wrapper">
+                <table class="management-table">
+                    <thead>
+                        <tr>
+                            <th>Название</th>
+                            <th>Цена / 30 дн. ($)</th>
+                            <th>Макс. видео</th>
+                            <th>Макс. размер</th>
+                            <th>Макс. длительность</th>
+                            <th>Сжатие</th>
+                            <th>Скидка на группы</th>
+                            <th>Статус</th>
+                            <th>Действия</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var tariff in TariffItems)
+                        {
+                            <tr @key="tariff.Id">
+                                <td>
+                                    <strong>@tariff.Name</strong>
+                                    @if (tariff.IsDefault)
+                                    {
+                                        <span class="client-status online" style="margin-left:6px;">По умолчанию</span>
+                                    }
+                                </td>
+                                <td>
+                                    <strong>@(tariff.MonthlyPrice == 0 ? "Бесплатно" : $"${tariff.MonthlyPrice:N2}")</strong>
+                                    @if (tariff.MonthlyPrice > 0)
+                                    {
+                                        <small style="color:#778196;"> USD</small>
+                                    }
+                                </td>
+                                <td>@tariff.MaxVideoCount шт.</td>
+                                <td>@FormatSizeMb(tariff.MaxVideoSizeBytes)</td>
+                                <td><strong>@tariff.MaxVideoDurationSeconds сек.</strong></td>
+                                <td>@CompressionLabel(tariff.CompressionLevel)</td>
+                                <td>@tariff.MultiBillboardDiscountPercent.ToString("0.##")%</td>
+                                <td>
+                                    <span class="client-status @(tariff.IsActive ? "online" : "paused")">
+                                        <i></i>@(tariff.IsActive ? "Активен" : "Отключён")
+                                    </span>
+                                </td>
+                                <td>
+                                    <div class="action-group">
+                                        <button type="button" class="action-button" @onclick="() => OpenEditModal(tariff)" disabled="@IsBusy">Изменить</button>
+                                        <button type="button" class="delete-button" @onclick="() => DeleteTariffAsync(tariff)" disabled="@(IsBusy || tariff.IsDefault)">Удалить</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="management-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px;">
+            <div>
+                <h2 style="margin:0;">Стоимость показов на билбордах ($ USD)</h2>
+                <p class="field-hint" style="margin-top:4px;">Быстрое изменение базовой цены за показ и рекламной ёмкости устройств без перехода в код. Новые цены действуют для новых размещений.</p>
+            </div>
+            <a href="/admin/billboards" class="action-button">Полное управление билбордами →</a>
+        </div>
+
+        @if (Devices.Count == 0)
+        {
+            <p class="field-hint">Билбордов пока нет.</p>
+        }
+        else
+        {
+            <div class="table-wrapper">
+                <table class="management-table">
+                    <thead>
+                        <tr>
+                            <th>Билборд</th>
+                            <th>Адрес</th>
+                            <th>Статус</th>
+                            <th>Цена за показ ($ USD)</th>
+                            <th>Ёмкость (сек./час)</th>
+                            <th>Действие</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var device in Devices)
+                        {
+                            <tr @key="device.Id">
+                                <td>
+                                    <strong>@device.Name</strong>
+                                    <div style="font-size:11px; color:#778196;">@device.TimeZoneId</div>
+                                </td>
+                                <td>@device.Address</td>
+                                <td>
+                                    <span class="client-status @(device.Status.Equals("Online", StringComparison.OrdinalIgnoreCase) ? "online" : device.Status.Equals("Disabled", StringComparison.OrdinalIgnoreCase) ? "paused" : "offline")">
+                                        <i></i>@device.Status
+                                    </span>
+                                </td>
+                                <td>
+                                    <input type="number" min="0" max="100000" step="0.01"
+                                           style="width:120px; padding:7px 10px; border:1px solid #d5dbe6; border-radius:7px;"
+                                           value="@BillboardPrices[device.Id]"
+                                           @onchange="e => UpdateLocalPrice(device.Id, e.Value)" />
+                                </td>
+                                <td>
+                                    <input type="number" min="1" max="3600" step="1"
+                                           style="width:110px; padding:7px 10px; border:1px solid #d5dbe6; border-radius:7px;"
+                                           value="@BillboardCapacities[device.Id]"
+                                           @onchange="e => UpdateLocalCapacity(device.Id, e.Value)" />
+                                </td>
+                                <td>
+                                    <button type="button" class="primary-button" @onclick="() => SaveBillboardPricingAsync(device)" disabled="@IsBusy">
+                                        Сохранить
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</div>
+
+@if (IsModalOpen)
+{
+    <div class="app-modal-backdrop" @onclick="CloseModal">
+        <div class="app-modal" @onclick:stopPropagation>
+            <div class="app-modal-header">
+                <div>
+                    <h2>@(EditingTariff is null ? "Новый тарифный план" : $"Редактирование тарифа: {EditingTariff.Name}")</h2>
+                    <p>Изменения сохраняются в базе данных и сразу применяются к новым загрузкам и расчётам.</p>
+                </div>
+                <button type="button" class="app-modal-close" @onclick="CloseModal" aria-label="Закрыть">✕</button>
+            </div>
+
+            <div class="app-modal-body">
+                @if (!string.IsNullOrWhiteSpace(ModalErrorMessage))
+                {
+                    <div class="billing-message" role="alert">@ModalErrorMessage</div>
+                }
+
+                <div class="modal-field-grid">
+                    <div class="modal-field">
+                        <label for="t-name">Название тарифа *</label>
+                        <input id="t-name" @bind="FormName" maxlength="100" placeholder="Например: Премиум" />
+                        <p class="field-hint">Уникальное имя тарифа, отображаемое клиентам в разделе «Тарифы».</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="t-price">Стоимость подписки за 30 дней ($ USD) *</label>
+                        <input id="t-price" type="number" min="0" max="1000000" step="0.01" @bind="FormMonthlyPrice" />
+                        <p class="field-hint">Укажите 0 для бесплатного тарифа. Сумма списывается с кошелька при подключении.</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="t-count">Макс. количество видео (шт.) *</label>
+                        <input id="t-count" type="number" min="1" max="100000" step="1" @bind="FormMaxVideoCount" />
+                        <p class="field-hint">Максимальное число готовых роликов в медиатеке одного пользователя.</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="t-size">Макс. размер видеофайла (МБ) *</label>
+                        <input id="t-size" type="number" min="1" max="10240" step="1" @bind="FormMaxVideoSizeMb" />
+                        <p class="field-hint">Лимит размера одного загружаемого видео в мегабайтах (1024 МБ = 1 ГБ).</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="t-dur">Макс. длительность видео (в секундах) *</label>
+                        <input id="t-dur" type="number" min="1" max="3600" step="1" @bind="FormMaxVideoDurationSeconds" />
+                        <p class="field-hint">Ограничение длительности ролика в секундах (проверяется через ffprobe при загрузке).</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label for="t-discount">Скидка на несколько билбордов (%) *</label>
+                        <input id="t-discount" type="number" min="0" max="100" step="0.5" @bind="FormDiscountPercent" />
+                        <p class="field-hint">Скидка к цене показа при групповом размещении сразу на 2 и более билбордах.</p>
+                    </div>
+
+                    <div class="modal-field full-width">
+                        <label for="t-compression">Уровень сжатия видео</label>
+                        <select id="t-compression" @bind="FormCompressionLevel">
+                            <option value="None">None — без перекодирования (оригинал)</option>
+                            <option value="Basic">Basic — базовое сжатие (до 720p, меньше трафика)</option>
+                            <option value="Full">Full — качественное сжатие (до 1080p)</option>
+                        </select>
+                        <p class="field-hint">Определяет профиль перекодирования через ffmpeg после загрузки видео.</p>
+                    </div>
+
+                    <div class="modal-field">
+                        <label class="modal-checkbox-row">
+                            <input type="checkbox" @bind="FormAdvancedStatistics" />
+                            <span>
+                                <strong>Расширенная статистика</strong>
+                                <span class="field-hint" style="display:block;">Доступ к детальной аналитике показов.</span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="modal-field">
+                        <label class="modal-checkbox-row">
+                            <input type="checkbox" @bind="FormPriorityProcessing" />
+                            <span>
+                                <strong>Приоритетная обработка</strong>
+                                <span class="field-hint" style="display:block;">Ускоренная обработка загруженных роликов.</span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="modal-field">
+                        <label class="modal-checkbox-row">
+                            <input type="checkbox" @bind="FormIsDefault" />
+                            <span>
+                                <strong>Тариф по умолчанию</strong>
+                                <span class="field-hint" style="display:block;">Действует для пользователей без активной подписки.</span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div class="modal-field">
+                        <label class="modal-checkbox-row">
+                            <input type="checkbox" @bind="FormIsActive" />
+                            <span>
+                                <strong>Тариф активен</strong>
+                                <span class="field-hint" style="display:block;">Неактивные тарифы скрыты от новых подписок.</span>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="app-modal-footer">
+                <button type="button" class="action-button" @onclick="CloseModal" disabled="@IsBusy">Отмена</button>
+                <button type="button" class="primary-button" @onclick="SaveTariffAsync" disabled="@IsBusy">
+                    @(IsBusy ? "Сохранение…" : EditingTariff is null ? "Создать тариф" : "Сохранить изменения")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<Billboard.Application.Contracts.TariffDto> TariffItems { get; set; } = [];
+    private IReadOnlyList<Billboard.Application.Contracts.BillboardDto> Devices { get; set; } = [];
+    private Dictionary<Guid, decimal> BillboardPrices { get; } = [];
+    private Dictionary<Guid, int> BillboardCapacities { get; } = [];
+
+    private bool IsModalOpen { get; set; }
+    private Billboard.Application.Contracts.TariffDto? EditingTariff { get; set; }
+    private string FormName { get; set; } = string.Empty;
+    private decimal FormMonthlyPrice { get; set; }
+    private int FormMaxVideoCount { get; set; } = 10;
+    private long FormMaxVideoSizeMb { get; set; } = 250;
+    private int FormMaxVideoDurationSeconds { get; set; } = 30;
+    private string FormCompressionLevel { get; set; } = "Basic";
+    private decimal FormDiscountPercent { get; set; }
+    private bool FormAdvancedStatistics { get; set; }
+    private bool FormPriorityProcessing { get; set; }
+    private bool FormIsDefault { get; set; }
+    private bool FormIsActive { get; set; } = true;
+
+    private string? Message { get; set; }
+    private string? ErrorMessage { get; set; }
+    private string? ModalErrorMessage { get; set; }
+    private bool IsLoading { get; set; } = true;
+    private bool IsBusy { get; set; }
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private void OpenCreateModal()
+    {
+        EditingTariff = null;
+        FormName = string.Empty;
+        FormMonthlyPrice = 10m;
+        FormMaxVideoCount = 15;
+        FormMaxVideoSizeMb = 250;
+        FormMaxVideoDurationSeconds = 30;
+        FormCompressionLevel = "Basic";
+        FormDiscountPercent = 5m;
+        FormAdvancedStatistics = true;
+        FormPriorityProcessing = false;
+        FormIsDefault = false;
+        FormIsActive = true;
+        ModalErrorMessage = null;
+        IsModalOpen = true;
+    }
+
+    private void OpenEditModal(Billboard.Application.Contracts.TariffDto tariff)
+    {
+        EditingTariff = tariff;
+        FormName = tariff.Name;
+        FormMonthlyPrice = tariff.MonthlyPrice;
+        FormMaxVideoCount = tariff.MaxVideoCount;
+        FormMaxVideoSizeMb = Math.Max(1, tariff.MaxVideoSizeBytes / (1024L * 1024));
+        FormMaxVideoDurationSeconds = tariff.MaxVideoDurationSeconds;
+        FormCompressionLevel = tariff.CompressionLevel;
+        FormDiscountPercent = tariff.MultiBillboardDiscountPercent;
+        FormAdvancedStatistics = tariff.AdvancedStatistics;
+        FormPriorityProcessing = tariff.PriorityProcessing;
+        FormIsDefault = tariff.IsDefault;
+        FormIsActive = tariff.IsActive;
+        ModalErrorMessage = null;
+        IsModalOpen = true;
+    }
+
+    private void CloseModal()
+    {
+        IsModalOpen = false;
+        EditingTariff = null;
+        ModalErrorMessage = null;
+    }
+
+    private async Task SaveTariffAsync()
+    {
+        ModalErrorMessage = null;
+        if (string.IsNullOrWhiteSpace(FormName))
+        {
+            ModalErrorMessage = "Введите название тарифа.";
+            return;
+        }
+        if (FormMaxVideoCount < 1 || FormMaxVideoSizeMb < 1 || FormMaxVideoDurationSeconds is < 1 or > 3600)
+        {
+            ModalErrorMessage = "Проверьте лимиты: видео ≥ 1, размер ≥ 1 МБ, длительность от 1 до 3600 секунд.";
+            return;
+        }
+        if (FormMonthlyPrice is < 0 or > 1_000_000 || FormDiscountPercent is < 0 or > 100)
+        {
+            ModalErrorMessage = "Проверьте цену (0..1 000 000 USD) и скидку (0..100%).";
+            return;
+        }
+
+        IsBusy = true;
+        Message = null;
+        ErrorMessage = null;
+        try
+        {
+            var request = new Billboard.Application.Contracts.TariffUpsertRequest(
+                FormName.Trim(),
+                FormMaxVideoCount,
+                FormMaxVideoSizeMb * 1024L * 1024,
+                FormMaxVideoDurationSeconds,
+                FormCompressionLevel,
+                FormAdvancedStatistics,
+                FormPriorityProcessing,
+                FormDiscountPercent,
+                FormMonthlyPrice,
+                FormIsDefault,
+                FormIsActive);
+
+            if (EditingTariff is null)
+            {
+                await Api.PostAsync<Billboard.Application.Contracts.TariffDto>("api/v1/admin/tariffs", request);
+                Message = $"Тариф «{FormName.Trim()}» создан.";
+            }
+            else
+            {
+                await Api.PatchAsync<Billboard.Application.Contracts.TariffDto>($"api/v1/admin/tariffs/{EditingTariff.Id}", request);
+                Message = $"Тариф «{FormName.Trim()}» обновлён.";
+            }
+
+            IsModalOpen = false;
+            EditingTariff = null;
+            await LoadAsync();
+        }
+        catch (BillboardApiException exception)
+        {
+            ModalErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ModalErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task DeleteTariffAsync(Billboard.Application.Contracts.TariffDto tariff)
+    {
+        IsBusy = true;
+        Message = null;
+        ErrorMessage = null;
+        try
+        {
+            await Api.DeleteAsync($"api/v1/admin/tariffs/{tariff.Id}");
+            Message = $"Тариф «{tariff.Name}» удалён.";
+            await LoadAsync();
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void UpdateLocalPrice(Guid id, object? value)
+    {
+        if (decimal.TryParse(value?.ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            || decimal.TryParse(value?.ToString(), out parsed))
+        {
+            BillboardPrices[id] = parsed;
+        }
+    }
+
+    private void UpdateLocalCapacity(Guid id, object? value)
+    {
+        if (int.TryParse(value?.ToString(), out var parsed))
+            BillboardCapacities[id] = parsed;
+    }
+
+    private async Task SaveBillboardPricingAsync(Billboard.Application.Contracts.BillboardDto device)
+    {
+        var price = BillboardPrices.GetValueOrDefault(device.Id, device.PricePerPlay);
+        var cap = BillboardCapacities.GetValueOrDefault(device.Id, device.AdvertCapacitySecondsPerHour);
+        if (price is < 0 or > 100000 || cap is < 1 or > 3600)
+        {
+            ErrorMessage = "Укажите цену от 0 до 100 000 USD и ёмкость от 1 до 3600 сек./час.";
+            return;
+        }
+
+        IsBusy = true;
+        Message = null;
+        ErrorMessage = null;
+        try
+        {
+            await Api.PatchAsync<Billboard.Application.Contracts.BillboardDto>(
+                $"api/v1/admin/billboards/{device.Id}",
+                new Billboard.Application.Contracts.BillboardUpsertRequest(
+                    device.Name,
+                    device.Address,
+                    device.Latitude,
+                    device.Longitude,
+                    device.CapacityBytes,
+                    cap,
+                    price,
+                    device.TimeZoneId,
+                    device.OwnerId));
+            Message = $"Цена билборда «{device.Name}» обновлена: ${price:0.00##} USD / показ, ёмкость {cap} сек./ч.";
+            await LoadAsync();
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var tariffsTask = Api.GetListAsync<Billboard.Application.Contracts.TariffDto>("api/v1/admin/tariffs");
+            var devicesTask = Api.GetListAsync<Billboard.Application.Contracts.BillboardDto>("api/v1/admin/billboards");
+            await Task.WhenAll(tariffsTask, devicesTask);
+            TariffItems = await tariffsTask;
+            Devices = await devicesTask;
+            foreach (var d in Devices)
+            {
+                BillboardPrices[d.Id] = d.PricePerPlay;
+                BillboardCapacities[d.Id] = d.AdvertCapacitySecondsPerHour;
+            }
+            ErrorMessage = null;
+        }
+        catch (BillboardApiException exception)
+        {
+            ErrorMessage = exception.Message;
+        }
+        catch (HttpRequestException)
+        {
+            ErrorMessage = "Не удалось подключиться к API.";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private static string FormatSizeMb(long bytes) =>
+        bytes >= 1024L * 1024 * 1024
+            ? $"{bytes / (1024d * 1024 * 1024):0.##} ГБ"
+            : $"{bytes / 1024d / 1024:0} МБ";
+
+    private static string CompressionLabel(string level) => level switch
+    {
+        "None" => "Без сжатия",
+        "Basic" => "Базовое (720p)",
+        "Full" => "Высокое (1080p)",
+        _ => level
+    };
+}

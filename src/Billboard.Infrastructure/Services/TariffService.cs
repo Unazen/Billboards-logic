@@ -30,8 +30,13 @@ public sealed class TariffService(AppDbContext db) : ITariffService
     {
         var query = db.TariffPlans.AsNoTracking();
         if (onlyActive) query = query.Where(p => p.IsActive);
-        var plans = await query.OrderBy(p => p.Name).ToListAsync(ct);
-        return plans.Select(Map).ToList();
+        var plans = await query.ToListAsync(ct);
+        // Сортируем в памяти: SQLite не поддерживает ORDER BY по decimal.
+        return plans
+            .OrderBy(p => p.MonthlyPrice)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(Map)
+            .ToList();
     }
 
     public async Task<TariffDto> CreateAsync(TariffUpsertRequest r, CancellationToken ct = default)
@@ -60,6 +65,24 @@ public sealed class TariffService(AppDbContext db) : ITariffService
         SystemLogWriter.Add(db, null, "TariffUpdated", nameof(TariffPlan), plan.Id);
         await db.SaveChangesAsync(ct);
         return Map(plan);
+    }
+
+    public async Task DeleteAsync(Guid id, CancellationToken ct = default)
+    {
+        var plan = await db.TariffPlans.FirstOrDefaultAsync(p => p.Id == id, ct)
+                   ?? throw AppException.NotFound("Тариф");
+
+        if (plan.IsDefault)
+            throw AppException.Conflict("CANNOT_DELETE_DEFAULT_TARIFF",
+                "Нельзя удалить тариф по умолчанию. Сначала назначьте другой тариф по умолчанию.");
+
+        if (await db.Subscriptions.AnyAsync(s => s.TariffPlanId == id, ct))
+            throw AppException.Conflict("TARIFF_IN_USE",
+                "Нельзя удалить тариф, на который оформлялись подписки. Деактивируйте его вместо удаления.");
+
+        db.TariffPlans.Remove(plan);
+        SystemLogWriter.Add(db, null, "TariffDeleted", nameof(TariffPlan), id, "OK", plan.Name);
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task EnsureSingleDefaultAsync(TariffPlan plan, CancellationToken ct)

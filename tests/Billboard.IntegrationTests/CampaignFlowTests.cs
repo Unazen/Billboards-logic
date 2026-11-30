@@ -323,6 +323,150 @@ public class CampaignFlowTests
         Assert.Equal(HttpStatusCode.Unauthorized, afterDelete.StatusCode);
     }
 
+    [Fact]
+    public async Task Admin_can_get_connection_info_enable_disable_and_delete_billboard()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var clientToken = await RegisterAndLoginAsync(client, "delete-bb@test.local");
+        var adminToken = await LoginAsync(client, ApiFactory.SeedAdminEmail, ApiFactory.SeedAdminPassword);
+
+        var (billboardId, deviceToken) = await CreateBillboardAsync(client, adminToken);
+
+        // Администратор может посмотреть ID, токен и готовую команду запуска в любое время.
+        var connection = await GetJsonAsync(client, adminToken, $"/api/v1/admin/billboards/{billboardId}/connection");
+        Assert.Equal(billboardId, connection.GetProperty("billboardId").GetGuid());
+        Assert.True(connection.GetProperty("hasStoredToken").GetBoolean());
+        Assert.Equal(deviceToken, connection.GetProperty("deviceToken").GetString());
+        Assert.Contains(billboardId.ToString(), connection.GetProperty("bashCommand").GetString());
+
+        // Отключение и повторное включение билборда.
+        var disabled = await PostJsonAsync(client, adminToken, $"/api/v1/admin/billboards/{billboardId}/disable", null);
+        Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
+        Assert.Equal("Disabled", (await disabled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+
+        var enabled = await PostJsonAsync(client, adminToken, $"/api/v1/admin/billboards/{billboardId}/enable", null);
+        Assert.Equal(HttpStatusCode.OK, enabled.StatusCode);
+        Assert.Equal("Offline", (await enabled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+
+        // Активное размещение блокирует удаление билборда (409 BILLBOARD_IN_USE).
+        var videoId = await UploadVideoAsync(client, clientToken);
+        await TopUpAsync(client, clientToken, 20m, "topup-del-bb");
+        var placementId = await CreatePlacementAsync(client, clientToken, videoId, billboardId);
+        await PostJsonAsync(client, clientToken, $"/api/v1/placements/{placementId}/publish", null);
+
+        using var blockedDelete = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/admin/billboards/{billboardId}");
+        blockedDelete.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var blockedResp = await client.SendAsync(blockedDelete);
+        Assert.Equal(HttpStatusCode.Conflict, blockedResp.StatusCode);
+
+        // После отмены размещения его можно удалить, а затем полностью удалить и билборд.
+        await PostJsonAsync(client, clientToken, $"/api/v1/placements/{placementId}/cancel", null);
+        using var delPlacement = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/placements/{placementId}");
+        delPlacement.Headers.Authorization = new AuthenticationHeaderValue("Bearer", clientToken);
+        using var delPlacementResp = await client.SendAsync(delPlacement);
+        Assert.Equal(HttpStatusCode.NoContent, delPlacementResp.StatusCode);
+
+        using var delBillboard = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/admin/billboards/{billboardId}");
+        delBillboard.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var delBillboardResp = await client.SendAsync(delBillboard);
+        Assert.Equal(HttpStatusCode.NoContent, delBillboardResp.StatusCode);
+
+        using var afterDelete = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/billboards/{billboardId}");
+        afterDelete.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var afterDeleteResp = await client.SendAsync(afterDelete);
+        Assert.Equal(HttpStatusCode.NotFound, afterDeleteResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_manages_tariffs_and_paid_tariff_discount_applies_to_group_placements()
+    {
+        using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var clientToken = await RegisterAndLoginAsync(client, "paid-tariff@test.local");
+        var adminToken = await LoginAsync(client, ApiFactory.SeedAdminEmail, ApiFactory.SeedAdminPassword);
+
+        // Создаём временный тариф и проверяем его удаление (когда подписок нет).
+        var tempTariffResp = await PostJsonAsync(client, adminToken, "/api/v1/admin/tariffs", new
+        {
+            name = "Временный",
+            maxVideoCount = 10,
+            maxVideoSizeBytes = 100L * 1024 * 1024,
+            maxVideoDurationSeconds = 25,
+            compressionLevel = "Basic",
+            advancedStatistics = false,
+            priorityProcessing = false,
+            multiBillboardDiscountPercent = 15m,
+            monthlyPrice = 10m,
+            isDefault = false,
+            isActive = true
+        });
+        Assert.Equal(HttpStatusCode.Created, tempTariffResp.StatusCode);
+        var tempTariffId = (await tempTariffResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var deleteUnused = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/admin/tariffs/{tempTariffId}");
+        deleteUnused.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var deleteUnusedResp = await client.SendAsync(deleteUnused);
+        Assert.Equal(HttpStatusCode.NoContent, deleteUnusedResp.StatusCode);
+
+        // Создаём платный тариф со скидкой 20% на несколько билбордов.
+        var paidTariffResp = await PostJsonAsync(client, adminToken, "/api/v1/admin/tariffs", new
+        {
+            name = "Профи",
+            maxVideoCount = 50,
+            maxVideoSizeBytes = 500L * 1024 * 1024,
+            maxVideoDurationSeconds = 45,
+            compressionLevel = "Full",
+            advancedStatistics = true,
+            priorityProcessing = true,
+            multiBillboardDiscountPercent = 20m,
+            monthlyPrice = 15m,
+            isDefault = false,
+            isActive = true
+        });
+        Assert.Equal(HttpStatusCode.Created, paidTariffResp.StatusCode);
+        var paidTariffId = (await paidTariffResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        // Клиент пополняет баланс, покупает платный тариф и оплачивает групповое размещение со скидкой 20%.
+        await TopUpAsync(client, clientToken, 100m, "paid-topup");
+        var subResp = await PostJsonAsync(client, clientToken, "/api/v1/billing/subscriptions",
+            new { tariffPlanId = paidTariffId, idempotencyKey = "sub-1" });
+        Assert.Equal(HttpStatusCode.OK, subResp.StatusCode);
+
+        var (firstBb, _) = await CreateBillboardAsync(client, adminToken);
+        var (secondBb, _) = await CreateBillboardAsync(client, adminToken);
+        var videoId = await UploadVideoAsync(client, clientToken);
+
+        var groupResp = await PostJsonAsync(client, clientToken, "/api/v1/placement-groups/drafts", new
+        {
+            billboardIds = new[] { firstBb, secondBb },
+            template = new
+            {
+                videoAssetId = videoId,
+                startDate = "2026-11-10",
+                endDate = "2026-11-14",
+                daysOfWeek = new[] { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday" },
+                startTime = "09:00:00",
+                endTime = "18:00:00",
+                minimumPlaysPerHour = 6
+            }
+        });
+        Assert.Equal(HttpStatusCode.OK, groupResp.StatusCode);
+
+        // Без скидки было бы 21.60 $, со скидкой 20% — 17.28 $.
+        var wallet = await GetJsonAsync(client, clientToken, "/api/v1/billing/wallet");
+        Assert.Equal(17.28m, wallet.GetProperty("reservedBalance").GetDecimal());
+        Assert.Equal(67.72m, wallet.GetProperty("balance").GetDecimal()); // 100 - 15 (тариф) - 17.28 (резерв)
+
+        // Тариф с подпиской удалить нельзя (409 TARIFF_IN_USE).
+        using var deleteUsed = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/admin/tariffs/{paidTariffId}");
+        deleteUsed.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        using var deleteUsedResp = await client.SendAsync(deleteUsed);
+        Assert.Equal(HttpStatusCode.Conflict, deleteUsedResp.StatusCode);
+    }
+
     // ---------- вспомогательные ----------
 
     private static async Task<string> RegisterAndLoginAsync(HttpClient client, string email)

@@ -105,6 +105,14 @@ public class AdminTariffsController(ITariffService tariffs) : ApiControllerBase
     [HttpPatch("{id:guid}")]
     public async Task<ActionResult<TariffDto>> Update(Guid id, [FromBody] TariffUpsertRequest request, CancellationToken ct) =>
         Ok(await tariffs.UpdateAsync(id, request, ct));
+
+    /// <summary>Удаляет неиспользуемый тариф (не по умолчанию и без подписок).</summary>
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        await tariffs.DeleteAsync(id, ct);
+        return NoContent();
+    }
 }
 
 [ApiController]
