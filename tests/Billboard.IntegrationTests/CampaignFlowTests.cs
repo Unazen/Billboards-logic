@@ -61,6 +61,17 @@ public class CampaignFlowTests
         var downloadedBytes = await mediaResponse.Content.ReadAsByteArrayAsync();
         Assert.Equal(2048, downloadedBytes.Length);
 
+        // Просмотр трансляции: клиент и администратор видят активный плейлист и рабочую ссылку на поток.
+        var streams = await GetJsonAsync(client, clientToken, "/api/v1/streams");
+        var streamEntry = Assert.Single(streams.EnumerateArray());
+        Assert.Equal(billboardId, streamEntry.GetProperty("billboardId").GetGuid());
+        Assert.True(streamEntry.GetProperty("isBroadcasting").GetBoolean());
+        var playlistItem = Assert.Single(streamEntry.GetProperty("playlist").EnumerateArray());
+        Assert.Equal(videoId, playlistItem.GetProperty("videoAssetId").GetGuid());
+        var streamUrl = playlistItem.GetProperty("streamUrl").GetString()!;
+        using var streamVideoResponse = await client.GetAsync(new Uri(streamUrl).PathAndQuery);
+        Assert.Equal(HttpStatusCode.OK, streamVideoResponse.StatusCode);
+
         // Показ: списание ровно один раз.
         var events = new
         {

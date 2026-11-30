@@ -46,3 +46,29 @@ public record DeviceConfigurationDto(
     string TimeZoneId,
     string Status,
     DateTimeOffset? LastSeenAt);
+
+public record StreamPlaylistItemDto(
+    Guid PlacementId,
+    Guid VideoAssetId,
+    string FileName,
+    string ContentType,
+    decimal DurationSeconds,
+    int MinimumPlaysPerHour,
+    string MediaToken,
+    string StreamUrl);
+
+public record BillboardStreamDto(
+    Guid BillboardId,
+    string Name,
+    string Address,
+    string Status,
+    DateTimeOffset? LastSeenAt,
+    string TimeZoneId,
+    long CacheUsedBytes,
+    long CapacityBytes,
+    bool IsOnline,
+    bool IsBroadcasting,
+    Guid? CurrentVideoAssetId,
+    string? CurrentVideoFileName,
+    DateTimeOffset? LastPlaybackAt,
+    IReadOnlyList<StreamPlaylistItemDto> Playlist);
