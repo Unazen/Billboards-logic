@@ -557,6 +557,16 @@ a {
     word-break: break-all;
 }
 
+.amount-positive {
+    color: #1f7a4f !important;
+    font-weight: 600;
+}
+
+.amount-negative {
+    color: #b74942 !important;
+    font-weight: 600;
+}
+
 @media (max-width: 720px) {
     .modal-field-grid {
         grid-template-columns: 1fr;
